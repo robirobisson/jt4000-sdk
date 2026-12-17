@@ -204,6 +204,8 @@ One SDK image runs on both. `jt_gpio_init` reads PA15 and PB0 as inputs with the
 
 The image treats the synth as a JT-4000M only when PA15 was seen high and PB0 was never high in 64 readings over about 4 ms. A JT-4000 Micro mistaken for a JT-4000M would drive PB0 against the keyboard chip's output; a JT-4000M mistaken for a Micro would drive PA15 against the MIDI receiver. The PA15 and PB0 levels in the table are inference from the two firmwares' pin setups; neither has been measured.
 
+`sdk/examples/boardcheck` shows the result and both counts on the display and with the button lights; its README lists what each means.
+
 **Verified on a JT-4000 Micro (2026-11-24):** `sdk/examples/tone` built with this test was flashed; the display, touch keys and knobs worked, so the synth was taken for a Micro. The JT-4000M row is untested.
 
 ## Reference documents

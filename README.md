@@ -71,6 +71,7 @@ from Music Tribe's update server the way SynthTribe does.
 | `wavetable` | A four-voice Virus wavetable synth with 3D OLED visualization |
 | `simon` | A memory game with melodies and a talking opponent |
 | `trance` | A supersaw with a trance gate and built-in riffs |
+| `boardcheck` | Shows which synth the SDK found (JT-4000 Micro or JT-4000M) and the MIDI it receives |
 | `soundbox` | An ambient sound box that plays itself |
 | `demo` | A demoscene-style demo: music, pictures and speech, then a synth to play |
 | `tone`, `hello`, `panel`, `bringup` | Small starting points and hardware tests |

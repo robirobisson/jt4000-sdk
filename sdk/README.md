@@ -112,6 +112,7 @@ plays it. See the main README.
 |---|---|
 | `hello`, `panel`, `bringup` | display, inputs, start-up stages |
 | `tone` | one oscillator, keyboard, USB MIDI notes and CCs |
+| `boardcheck` | Shows which synth `jt_board()` found and the pin readings behind it (`jt_board_readings()`), knob, key and button readings, and every MIDI event from the JT-4000M's socket and from USB; the button lights repeat the result for a dark display. Controls in `examples/boardcheck/README.md`. |
 | `soundbox` | An ambient sound box with no text: a generator plays notes from a scale, six buttons open six animated scenes and the two knobs shape the open one. Shows echo, grains, reverb and a boot animation. |
 | `trance` | A seven-saw supersaw with a trance gate, tempo-synced delay, presets, and built-in riffs and an arpeggiator that follow the held key. `tools/riff.py` imports MIDI files as extra riffs. |
 | `demo` | A demoscene-style demo: an eight-part tracker with a speaking voice plays 56 bars, with pictures such as a starfield, a shaded cube and plasma timed from the audio sample count. Keys, knobs and SELECT change it while it plays; it ends as a four-voice synth. |
