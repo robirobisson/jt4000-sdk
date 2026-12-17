@@ -8,8 +8,10 @@ Written to run the SDK on a JT-4000M for the first time; it also runs on a JT-40
 just flash boardcheck
 ```
 
-Checked in the simulator on both boards (`--board m` and the default). Not yet run on a
-JT-4000M.
+Checked in the simulator on both boards (`--board m` and the default). Run on a JT-4000M
+(2026-12-17): the display showed `JT-4000M` and `PA15 62  PB0  0`, notes from the MIDI socket
+played, ARP stayed lit while a clock ran into the socket, and the keys and knobs worked. Not
+run on a JT-4000 Micro.
 
 ## Controls
 

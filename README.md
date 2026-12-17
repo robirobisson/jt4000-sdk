@@ -169,8 +169,10 @@ Everything in the SDK has run on a real JT-4000 Micro.
 The JT-4000M (the version with a MIDI socket) has the same processor and firmware format. An
 SDK image detects it at start-up, moves the display's data/command line to the JT-4000M's pin
 and delivers the socket's MIDI through `jt_midi_get`. This is built from the JT-4000M's stock
-firmware and runs in the simulator (`tools/emu.py --board m`); it has not been tried on a
-JT-4000M. `tools/flash.py` refuses to put one synth's stock firmware on the other.
+firmware and runs in the simulator (`tools/emu.py --board m`). On a JT-4000M, `boardcheck`
+detected the synth, and its display, touch keys, knobs, USB MIDI and MIDI socket (notes and
+clock) worked (2026-12-17). The other examples use the same code and have not been run on one.
+`tools/flash.py` refuses to put one synth's stock firmware on the other.
 
 ## Safety and recovery
 

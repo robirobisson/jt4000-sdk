@@ -169,7 +169,7 @@ Read from the firmware's pin-setup code (`HAL_GPIO_Init` at `0x0800B2A8` and its
 The JT-4000M Micro adds a MIDI input socket. Its firmware has the same image format, key,
 application address and reset vector as the JT-4000 Micro's (`tools/fwfetch.py --m`), and its
 pin setup differs in three places. Read from the decompiled 1.1.6 image
-(`firmware/decrypted/JT-4000M_V116.bin`, base `0x08008000`); **not checked on a JT-4000M**.
+(`firmware/decrypted/JT-4000M_V116.bin`, base `0x08008000`). The PA15 and PB0 rows were confirmed on a JT-4000M with `sdk/examples/boardcheck` (2026-12-17): the display works with data/command on PB0, and the socket's MIDI arrives on PA15.
 
 | Pin | JT-4000 Micro (1.1.5) | JT-4000M (1.1.6) | Evidence in 1.1.6 |
 |---|---|---|---|
@@ -203,11 +203,13 @@ One SDK image runs on both. `jt_gpio_init` reads PA15 and PB0 as inputs with the
 | JT-4000 Micro | low: only the display's input is on the line | high: the key-down line idles high; low while a key is touched |
 | JT-4000M | high: a MIDI line idles high and is high in every stop bit | low: only the display's input is on the line |
 
-The image treats the synth as a JT-4000M only when PA15 was seen high and PB0 was never high in 64 readings over about 4 ms. A JT-4000 Micro mistaken for a JT-4000M would drive PB0 against the keyboard chip's output; a JT-4000M mistaken for a Micro would drive PA15 against the MIDI receiver. The PA15 and PB0 levels in the table are inference from the two firmwares' pin setups; neither has been measured.
+The image treats the synth as a JT-4000M only when PA15 was seen high and PB0 was never high in 64 readings over about 4 ms. A JT-4000 Micro mistaken for a JT-4000M would drive PB0 against the keyboard chip's output; a JT-4000M mistaken for a Micro would drive PA15 against the MIDI receiver. The levels were inferred from the two firmwares' pin setups; the JT-4000M row was then measured (2026-12-17, below).
 
 `sdk/examples/boardcheck` shows the result and both counts on the display and with the button lights; its README lists what each means.
 
-**Verified on a JT-4000 Micro (2026-11-24):** `sdk/examples/tone` built with this test was flashed; the display, touch keys and knobs worked, so the synth was taken for a Micro. The JT-4000M row is untested.
+**Verified on a JT-4000 Micro (2026-11-24):** `sdk/examples/tone` built with this test was flashed; the display, touch keys and knobs worked, so the synth was taken for a Micro.
+
+**Verified on a JT-4000M (2026-12-17):** `sdk/examples/boardcheck` reported over USB PA15 high in 62 of 64 readings and PB0 in none, and took the synth for a JT-4000M. Its USB-MIDI device (`1397:127D`) appeared on the computer. The user saw `JT-4000M` on the display, heard notes sent into the MIDI socket, and checked the touch keys and knobs. A 100 BPM clock arrived as 43.8 events a second: 40 clock bytes plus, presumably, active sensing (inference; the firmware does not record which real-time byte arrived).
 
 ## Reference documents
 

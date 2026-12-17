@@ -8,7 +8,7 @@
  * reads the knobs). No interrupt is involved, so no byte is lost while the audio
  * interrupt runs; jt_midi_get parses whatever has arrived since it was last called.
  * Register addresses and bits: RM0440 (USART2 0x40004400, DMA request 26 = USART2_RX).
- * Checked in the simulator only: not yet tried on a JT-4000M. */
+ * Verified on a JT-4000M (2026-12-17, examples/boardcheck): notes and clock from two devices arrived. */
 #include "jt4000.h"
 #include "regs.h"
 
