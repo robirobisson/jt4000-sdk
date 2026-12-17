@@ -191,7 +191,8 @@ pin setup differs in three places. Read from the decompiled 1.1.6 image
 
 - The 32-pin MCU has no spare pin, so the socket took PA15 and the display line took PB0 (inference).
 - With addresses and calls masked, 85.7% of the 1.1.6 image also occurs in 1.1.5; 1.1.5 against 1.1.4 gives 83% on the same measure.
-- Not known: the JT-4000M bootloader's info string, and whether it enters update mode with the same two buttons.
+- The JT-4000M bootloader shows up as `JT-4000M MICRO BOOTLOADER` (`1397:12C8`), answers sync and get ID like the Micro's (chip ID `01 04 21`), and its info string is `0722-ACI_BOOTA`: the Micro's is `BE_P0EJW_BOOT9`. `0722-ACI` follows the Micro's board name `0722-ABR`. `tools/flash.py` writes an SDK image through it the same way (verified on a JT-4000M, 2026-12-17).
+- **OSC + SETTINGS** held at power-on enters update mode on the JT-4000M too (verified 2026-12-17).
 
 ### How the SDK tells the two apart
 
