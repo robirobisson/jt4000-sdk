@@ -42,7 +42,8 @@ To return to stock firmware: `uv run ../tools/flash.py flash ../firmware/JT-4000
 |---|---|
 | `jt_init()` | 170 MHz clock, GPIO, display, lights, knobs, keyboard |
 | `jt_delay_ms(ms)` | blocking delay (SysTick, polled) |
-| `jt_board()` | `JT_BOARD_MICRO` or `JT_BOARD_M`, found by `jt_init`; `DEFS=-DJT_BOARD_FORCE=JT_BOARD_M` skips the test |
+| `jt_board()` | `JT_BOARD_MICRO` or `JT_BOARD_M`, found by `jt_init`; `DEFS=-DJT_BOARD_FORCE=JT_BOARD_M` overrides the result |
+| `jt_board_readings(&pa15, &pb0)` | how many of the test's 64 readings had PA15 high and PB0 high; measured also when forced |
 | `jt_oled_clear/pixel/text/flush` | 128×32 frame buffer; 8×8 font gives 16×4 characters |
 | `jt_oled_line`, `jt_oled_text_big`, `jt_oled_get`, `jt_oled_invert` | lines, scaled text, pixel read-back, whole-panel invert |
 | `jt_button_osc()`, `jt_button_settings()` | the two buttons wired to the MCU |
