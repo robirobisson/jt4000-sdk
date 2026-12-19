@@ -10,6 +10,8 @@
  *   MOTION (LFO)       which partials breathe     rate           depth            transpose
  *   FILTER             16 steps that pulse the    cutoff         resonance        pulse speed
  *                      analog filter
+ *   FILTER held                                   pulse attack   pulse decay      pulse amount
+ *                                                 0..500 ms      50 ms..4 s       0..100 %
  *   WARP (AMP)         which partials beat        stretch:       fold             transpose
  *                                                 bell..harmonic
  *   CHORD (ARP)        the notes (up to four)     spread         drift            transpose
@@ -39,58 +41,64 @@ typedef struct {
     uint16_t breathe, beat, chord, steps;
     uint8_t knob[PAGES][2];
     int8_t transpose;
+    uint8_t pulse[3];                       /* the filter pulse: attack, decay, amount */
 } scene_t;
+
+/* The filter pulse as it was before it had settings: no attack, gone to 5 % in 190 ms,
+ * opening 70 % of the way from the cutoff to fully open. See pulse_attack_ms() and the
+ * two below it for what the bytes mean. */
+#define PULSE {0, 78, 179}
 
 #define K(a, b) {a, b}
 static scene_t scenes[16] = {
     /* warm fifth */
     {{8, 6, 5, 4, 3, 3, 2, 2, 1, 1, 1, 0, 0, 0, 0, 0}, 0x3FC0, 0x0000, 0x4080, 0x0000,
-     {K(110, 128), K(70, 130), K(170, 40), K(128, 0), K(60, 50), K(120, 70)}, 0},
+     {K(110, 128), K(70, 130), K(170, 40), K(128, 0), K(60, 50), K(120, 70)}, 0, PULSE},
     /* hollow: odd partials only */
     {{8, 0, 6, 0, 5, 0, 4, 0, 3, 0, 2, 0, 2, 0, 1, 0}, 0x2AA8, 0x0000, 0x4004, 0x0000,
-     {K(140, 128), K(50, 160), K(150, 60), K(128, 0), K(90, 40), K(150, 90)}, 0},
+     {K(140, 128), K(50, 160), K(150, 60), K(128, 0), K(90, 40), K(150, 90)}, 0, PULSE},
     /* bell: stretched partials that beat */
     {{8, 5, 0, 6, 0, 4, 3, 0, 5, 0, 0, 3, 0, 2, 0, 2}, 0x1248, 0x5B25, 0x4000, 0x0000,
-     {K(170, 128), K(40, 120), K(210, 30), K(215, 0), K(40, 30), K(200, 120)}, 12},
+     {K(170, 128), K(40, 120), K(210, 30), K(215, 0), K(40, 30), K(200, 120)}, 12, PULSE},
     /* organ: octaves */
     {{8, 8, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 8}, 0x0101, 0x0000, 0x4480, 0x0000,
-     {K(200, 128), K(90, 60), K(190, 20), K(128, 0), K(110, 20), K(90, 0)}, 0},
+     {K(200, 128), K(90, 60), K(190, 20), K(128, 0), K(110, 20), K(90, 0)}, 0, PULSE},
     /* glass: only the high partials, all moving */
     {{0, 0, 0, 2, 0, 4, 0, 6, 7, 8, 6, 5, 4, 3, 2, 2}, 0x1FFF, 0x0550, 0x4081, 0x0000,
-     {K(200, 128), K(120, 220), K(230, 30), K(128, 0), K(140, 90), K(210, 150)}, 0},
+     {K(200, 128), K(120, 220), K(230, 30), K(128, 0), K(140, 90), K(210, 150)}, 0, PULSE},
     /* growl: everything, folded, pulsing through a tight filter */
     {{8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8}, 0x0000, 0x0000, 0x4000, 0x8888,
-     {K(150, 128), K(60, 80), K(70, 170), K(128, 150), K(180, 60), K(60, 110)}, -12},
+     {K(150, 128), K(60, 80), K(70, 170), K(128, 150), K(180, 60), K(60, 110)}, -12, PULSE},
     /* swarm: a cluster, every partial beating and breathing */
     {{5, 5, 5, 5, 5, 5, 5, 5, 4, 4, 4, 3, 3, 2, 2, 1}, 0xFFFF, 0xFFFF, 0x6000, 0x0000,
-     {K(120, 128), K(190, 200), K(140, 70), K(128, 20), K(255, 255), K(170, 100)}, 0},
+     {K(120, 128), K(190, 200), K(140, 70), K(128, 20), K(255, 255), K(170, 100)}, 0, PULSE},
     /* whistle: one note and a filter that sings by itself */
     {{8, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0x0000, 0x0000, 0x4000, 0xA0A0,
-     {K(128, 128), K(40, 40), K(110, 250), K(128, 0), K(20, 120), K(130, 160)}, 0},
+     {K(128, 128), K(40, 40), K(110, 250), K(128, 0), K(20, 120), K(130, 160)}, 0, PULSE},
     /* minor: three notes, slow */
     {{8, 5, 4, 2, 3, 1, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0}, 0x7E00, 0x0000, 0x4880, 0x0000,
-     {K(120, 128), K(30, 170), K(160, 50), K(128, 0), K(80, 110), K(190, 60)}, 0},
+     {K(120, 128), K(30, 170), K(160, 50), K(128, 0), K(80, 110), K(190, 60)}, 0, PULSE},
     /* buzz: bright, even partials */
     {{4, 8, 0, 8, 0, 7, 0, 6, 0, 5, 0, 4, 0, 3, 0, 2}, 0x0554, 0x1110, 0x4000, 0x8080,
-     {K(220, 200), K(150, 100), K(120, 120), K(128, 60), K(120, 40), K(80, 140)}, -5},
+     {K(220, 200), K(150, 100), K(120, 120), K(128, 60), K(120, 40), K(80, 140)}, -5, PULSE},
     /* choir: mid partials like vowel formants */
     {{6, 3, 2, 7, 8, 4, 1, 1, 2, 5, 4, 1, 0, 0, 0, 0}, 0x1E7C, 0x0000, 0x4880, 0x0000,
-     {K(128, 128), K(80, 190), K(180, 30), K(128, 0), K(160, 130), K(200, 40)}, 7},
+     {K(128, 128), K(80, 190), K(180, 30), K(128, 0), K(160, 130), K(200, 40)}, 7, PULSE},
     /* metal: squeezed partials */
     {{8, 7, 6, 6, 5, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1, 1}, 0x0F0F, 0xAAAA, 0x4000, 0x0000,
-     {K(180, 128), K(100, 110), K(160, 90), K(40, 30), K(70, 60), K(150, 130)}, 0},
+     {K(180, 128), K(100, 110), K(160, 90), K(40, 30), K(70, 60), K(150, 130)}, 0, PULSE},
     /* sub: weight and little else */
     {{8, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0x4000, 0x0000, 0x4004, 0x0000,
-     {K(60, 128), K(20, 90), K(90, 100), K(128, 40), K(30, 20), K(40, 0)}, -12},
+     {K(60, 128), K(20, 90), K(90, 100), K(128, 40), K(30, 20), K(40, 0)}, -12, PULSE},
     /* pulse: a rhythm on the filter */
     {{8, 6, 6, 4, 4, 3, 3, 2, 2, 2, 1, 1, 1, 1, 0, 0}, 0x0000, 0x0000, 0x4080, 0x9292,
-     {K(160, 128), K(60, 60), K(60, 200), K(128, 90), K(100, 40), K(60, 180)}, 0},
+     {K(160, 128), K(60, 60), K(60, 200), K(128, 90), K(100, 40), K(60, 180)}, 0, PULSE},
     /* shimmer: fifths stacked high */
     {{2, 3, 8, 2, 3, 8, 1, 2, 7, 1, 1, 6, 1, 0, 0, 4}, 0xFFFF, 0x2492, 0x4081, 0x0000,
-     {K(190, 128), K(170, 180), K(220, 40), K(128, 0), K(200, 100), K(230, 170)}, 0},
+     {K(190, 128), K(170, 180), K(220, 40), K(128, 0), K(200, 100), K(230, 170)}, 0, PULSE},
     /* one sine */
     {{8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0x0000, 0x0000, 0x4000, 0x0000,
-     {K(128, 128), K(60, 0), K(255, 0), K(128, 0), K(0, 0), K(0, 0)}, 12},
+     {K(128, 128), K(60, 0), K(255, 0), K(128, 0), K(0, 0), K(0, 0)}, 12, PULSE},
 };
 
 /* ---- the live sound: what the scene is gliding to, and where it is now ---- */
@@ -183,6 +191,14 @@ static const float LOG2[PARTIALS_N] = {0.0f, 1.0f, 1.585f, 2.0f, 2.3219f, 2.585f
 static int8_t voice_key[VOICES] = {-1, -1, -1, -1};
 static float breath_phase[PARTIALS_N], drift[VOICES], drift_goal[VOICES];
 static float pulse;                         /* the filter's pulse envelope, 0..1 */
+static bool pulse_rising;                   /* in its attack */
+
+/* attack 0..500 ms, finer at the short end */
+static float pulse_attack_ms(uint8_t a) { float x = (float)a * (1.0f / 255.0f); return 500.0f * x * x; }
+/* decay: the time to fall to 5 %, 50 ms..4 s on an even scale of ratios */
+static float pulse_decay_ms(uint8_t d) { return 50.0f * jt_exp2((float)d * (6.3219f / 255.0f)); }
+/* amount: how far towards fully open the pulse takes the cutoff, 0..1 */
+static float pulse_amount(uint8_t m) { return (float)m * (1.0f / 255.0f); }
 static int step_now;
 static float step_ms = 220.0f;
 static bool muted;
@@ -253,10 +269,16 @@ static void control(uint32_t dt) {
         step_left += step_ms;
         if (step_left < 0.0f) step_left = step_ms;
         step_now = (step_now + 1) & 15;
-        if (goal.steps >> (15 - step_now) & 1) pulse = 1.0f;
+        if (goal.steps >> (15 - step_now) & 1) pulse_rising = true;
     }
-    pulse *= 0.88f;
-    float cut = knob[FILTER][0] + pulse * (1.0f - knob[FILTER][0]) * 0.7f;
+    if (pulse_rising) {                     /* a straight rise from where it is now */
+        float a = pulse_attack_ms(goal.pulse[0]);
+        pulse = a < 1.0f ? 1.0f : pulse + (float)dt / a;
+        if (pulse >= 1.0f) { pulse = 1.0f; pulse_rising = false; }
+    } else {                                /* e^-3 = 5 % after the decay time; 4.328 = 3 / ln 2 */
+        pulse *= jt_exp2(-4.328f * (float)dt / pulse_decay_ms(goal.pulse[1]));
+    }
+    float cut = knob[FILTER][0] + pulse * (1.0f - knob[FILTER][0]) * pulse_amount(goal.pulse[2]);
     jt_filter((uint16_t)(cut * 1000.0f), (uint16_t)(knob[FILTER][1] * 1000.0f));
 
     fold = knob[WARP][1];
@@ -340,7 +362,7 @@ static void wave(const float *a) {
 }
 
 static void draw_filter(void) {
-    int cx = 6 + (int)((knob[FILTER][0] + pulse * (1.0f - knob[FILTER][0]) * 0.7f) * 112.0f);
+    int cx = 6 + (int)((knob[FILTER][0] + pulse * (1.0f - knob[FILTER][0]) * pulse_amount(goal.pulse[2])) * 112.0f);
     int peak = (int)(knob[FILTER][1] * 7.0f), last = 7;
     for (int x = 0; x < JT_OLED_W; x++) {
         int y = 7;
@@ -355,6 +377,41 @@ static void draw_filter(void) {
         else frame(SLOT_X(s), 16, 6, 6);
         if (s == step_now) block(SLOT_X(s) + 1, MARK_Y, 4, 2);
         number(SLOT_X(s), 6, NUM_Y, s + 1);
+    }
+}
+
+/* n right-aligned in `width` characters */
+static char *put_num(char *o, int n, int width) {
+    char d[6];
+    int k = 0;
+    do { d[k++] = (char)('0' + n % 10); n /= 10; } while (n && k < 6);
+    for (int i = k; i < width; i++) *o++ = ' ';
+    while (k) *o++ = d[--k];
+    return o;
+}
+
+/* While FILTER is held: the pulse's three settings, and its shape at full height (the amount
+ * is in the text): 10 ms a pixel, or less detail when attack and decay together are longer
+ * than the display */
+static void draw_pulse(void) {
+    float a = pulse_attack_ms(goal.pulse[0]), d = pulse_decay_ms(goal.pulse[1]);
+    float m = pulse_amount(goal.pulse[2]);
+    char text[17], *o = text;
+    *o++ = 'A'; o = put_num(o, (int)(a + 0.5f), 3);
+    *o++ = ' '; *o++ = 'D'; o = put_num(o, (int)(d + 0.5f), 4);
+    *o++ = ' '; o = put_num(o, (int)(m * 100.0f + 0.5f), 3); *o++ = '%';
+    *o = 0;
+    jt_oled_text(0, 0, text);
+    float per_px = (a + d) * (1.0f / 120.0f);
+    if (per_px < 10.0f) per_px = 10.0f;
+    int last = 31;
+    for (int x = 0; x < JT_OLED_W; x++) {
+        float ms = (float)x * per_px, v;
+        if (ms < a) v = ms / a;
+        else v = jt_exp2(-4.328f * (ms - a) / d);
+        int y = 31 - (int)(v * 21.0f + 0.5f);
+        if (x) jt_oled_line(x - 1, last, x, y, true);
+        last = y;
     }
 }
 
@@ -430,6 +487,7 @@ int main(void) {
     uint16_t last_bits = 0, stable = 0, touched = 0, turned = 0;
     uint8_t held = 0, ev[4], remembered[PARTIALS_N];
     uint32_t t_last, key_since = 0, stored_at = 0;
+    bool pulse_edit_was = false;
     int32_t enc_last;
 
     jt_init();
@@ -469,6 +527,16 @@ int main(void) {
                 }
         if (pressed & 64) muted = !muted;
 
+        /* holding FILTER turns the knobs and SELECT to the filter pulse; the knobs start
+         * over from where they stand, so neither the pulse nor the cutoff jumps */
+        bool pulse_edit = now & 4;
+        if (pulse_edit != pulse_edit_was) {
+            pulse_edit_was = pulse_edit;
+            anchor[0] = jt_pot(JT_ADC_CUTOFF);
+            anchor[1] = jt_pot(JT_ADC_RESONANCE);
+            owns[0] = owns[1] = 0;
+        }
+
         /* keyboard: two agreeing readings to change, a few empty ones to let go */
         uint16_t bits = jt_keyboard();
         if (bits && bits == last_bits) { stable = bits; quiet = 0; }
@@ -483,7 +551,10 @@ int main(void) {
         int steps = (jt_encoder() - enc_last) / 8;
         if (steps) {
             enc_last += steps * 8;
-            if (page == PARTIALS && stable) {
+            if (pulse_edit) {                                /* the pulse's amount, 3 % a click */
+                int v = goal.pulse[2] + 8 * steps;
+                goal.pulse[2] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+            } else if (page == PARTIALS && stable) {
                 turned |= stable;
                 for (int p = 0; p < PARTIALS_N; p++) {
                     if (!(stable >> (15 - p) & 1)) continue;
@@ -550,7 +621,12 @@ int main(void) {
             int raw = jt_pot(i == 0 ? JT_ADC_CUTOFF : JT_ADC_RESONANCE), d = raw - anchor[i];
             if (!owns[i] && (d > 90 || d < -90)) owns[i] = 1;
             if (!owns[i]) continue;
-            int v = raw >= 4000 ? 255 : raw * 255 / 4000, old = goal.knob[page][i];
+            int v = raw >= 4000 ? 255 : raw * 255 / 4000;
+            if (pulse_edit) {                                /* left attack, right decay */
+                goal.pulse[i] = (uint8_t)v;
+                continue;
+            }
+            int old = goal.knob[page][i];
             if (v - old > 1 || old - v > 1) {
                 goal.knob[page][i] = (uint8_t)v;
                 knob[page][i] = (float)v * (1.0f / 255.0f);
@@ -569,7 +645,7 @@ int main(void) {
         switch (page) {
         case PARTIALS: bars(level, 0, stable); wave(amp_goal); break;
         case MOTION:   bars(amp_goal, goal.breathe, stable); wave(amp_goal); break;
-        case FILTER:   draw_filter(); break;
+        case FILTER:   if (pulse_edit) draw_pulse(); else draw_filter(); break;
         case WARP:     draw_warp(t); break;
         case CHORD:    draw_chord(); break;
         default:       draw_space(current, stored_at);
