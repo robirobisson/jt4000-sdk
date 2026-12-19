@@ -186,13 +186,13 @@ pin setup differs in three places. Read from the decompiled 1.1.6 image
 | USB | JT-4000 Micro | JT-4000M | Source |
 |---|---|---|---|
 | Application | `1397:127D` | `1397:12C7` | device descriptor in each image; SynthTribe's `config.json` |
-| Bootloader | `1397:127E` | `1397:12C8` | SynthTribe's `config.json`; the Micro's verified |
+| Bootloader | `1397:127E` | `1397:12C8` | Verified on both |
 | SysEx model bytes | `00 01 38` | `00 01 38` | SynthTribe's `config.json` |
 
 - The 32-pin MCU has no spare pin, so the socket took PA15 and the display line took PB0 (inference).
 - With addresses and calls masked, 85.7% of the 1.1.6 image also occurs in 1.1.5; 1.1.5 against 1.1.4 gives 83% on the same measure.
 - The JT-4000M bootloader shows up as `JT-4000M MICRO BOOTLOADER` (`1397:12C8`), answers sync and get ID like the Micro's (chip ID `01 04 21`), and its info string is `0722-ACI_BOOTA`: the Micro's is `BE_P0EJW_BOOT9`. `0722-ACI` follows the Micro's board name `0722-ABR`. `tools/flash.py` writes an SDK image through it the same way (verified on a JT-4000M, 2026-12-17).
-- **OSC + SETTINGS** held at power-on enters update mode on the JT-4000M too (verified 2026-12-17).
+- Both ways into update mode work on the JT-4000M: SysEx command `02`, which `make flash` sends (verified 2026-12-17 and 2026-12-19), and **OSC + SETTINGS** held at power-on (verified 2026-12-17).
 
 ### How the SDK tells the two apart
 
