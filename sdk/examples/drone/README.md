@@ -10,7 +10,7 @@ make APP=drone flash
 
 | Page (button) | Keys | CUTOFF knob | RESONANCE knob | SELECT turn |
 |---|---|---|---|---|
-| PARTIALS (OSC) | Partial on / off. Hold keys and turn SELECT: their level | Tilt: dark to bright | Odd / even balance | Transpose |
+| PARTIALS (OSC) | Partial on / off. Hold keys and turn SELECT: their level, in 16 steps | Tilt: dark to bright | Odd / even balance | Transpose |
 | MOTION (LFO) | Which partials breathe | Rate | Depth | Transpose |
 | FILTER | 16 steps that pulse the analog filter | Cutoff | Resonance | Pulse speed (see below) |
 | FILTER held | | Pulse attack, 0 to 500 ms | Pulse decay, 50 ms to 4 s | Pulse amount, 0 to 100 % |
@@ -69,7 +69,7 @@ synced steps, and these CCs set the values the knobs, keys and SELECT set:
 
 | CC | Sets | Range |
 |---|---|---|
-| 14 to 29 | Level of partial 1 to 16 | 0 to 8; 0 is off |
+| 14 to 29 | Level of partial 1 to 16 | 0 = off to 127 = full, 128 levels |
 | 102, 103 | PARTIALS: tilt, odd / even | full knob range |
 | 72, 70 | MOTION: rate, depth | full knob range |
 | 74, 71 | FILTER: cutoff, resonance | full knob range |

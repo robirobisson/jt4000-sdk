@@ -7,6 +7,7 @@
  *   page (button)      keys                       CUTOFF knob    RESONANCE knob   SELECT turn
  *   PARTIALS (OSC)     partial on / off;          tilt:          odd / even       transpose
  *                      hold + SELECT: its level   dark..bright   balance
+ *                      in 16 steps
  *   MOTION (LFO)       which partials breathe     rate           depth            transpose
  *   FILTER             16 steps that pulse the    cutoff         resonance        pulse speed
  *                      analog filter
@@ -41,7 +42,12 @@
 
 enum { PARTIALS, MOTION, FILTER, WARP, CHORD, SPACE, PAGES };
 
-/* A scene: everything about the sound. Levels 0..8, knobs 0..255. */
+/* Partial levels: 0..128, so a SELECT click (LEVEL_CLICK) is one of 16 equal steps and a CC
+ * reaches 128 different levels. */
+#define LEVEL_FULL 128
+#define LEVEL_CLICK 8
+
+/* A scene: everything about the sound. Levels 0..LEVEL_FULL (0 = off), knobs 0..255. */
 typedef struct {
     uint8_t level[PARTIALS_N];
     uint16_t breathe, beat, chord, steps;
@@ -58,52 +64,52 @@ typedef struct {
 #define K(a, b) {a, b}
 static scene_t scenes[16] = {
     /* warm fifth */
-    {{8, 6, 5, 4, 3, 3, 2, 2, 1, 1, 1, 0, 0, 0, 0, 0}, 0x3FC0, 0x0000, 0x4080, 0x0000,
+    {{128, 96, 80, 64, 48, 48, 32, 32, 16, 16, 16, 0, 0, 0, 0, 0}, 0x3FC0, 0x0000, 0x4080, 0x0000,
      {K(110, 128), K(70, 130), K(170, 40), K(128, 0), K(60, 50), K(120, 70)}, 0, PULSE},
     /* hollow: odd partials only */
-    {{8, 0, 6, 0, 5, 0, 4, 0, 3, 0, 2, 0, 2, 0, 1, 0}, 0x2AA8, 0x0000, 0x4004, 0x0000,
+    {{128, 0, 96, 0, 80, 0, 64, 0, 48, 0, 32, 0, 32, 0, 16, 0}, 0x2AA8, 0x0000, 0x4004, 0x0000,
      {K(140, 128), K(50, 160), K(150, 60), K(128, 0), K(90, 40), K(150, 90)}, 0, PULSE},
     /* bell: stretched partials that beat */
-    {{8, 5, 0, 6, 0, 4, 3, 0, 5, 0, 0, 3, 0, 2, 0, 2}, 0x1248, 0x5B25, 0x4000, 0x0000,
+    {{128, 80, 0, 96, 0, 64, 48, 0, 80, 0, 0, 48, 0, 32, 0, 32}, 0x1248, 0x5B25, 0x4000, 0x0000,
      {K(170, 128), K(40, 120), K(210, 30), K(215, 0), K(40, 30), K(200, 120)}, 12, PULSE},
     /* organ: octaves */
-    {{8, 8, 0, 8, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 8}, 0x0101, 0x0000, 0x4480, 0x0000,
+    {{128, 128, 0, 128, 0, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0, 128}, 0x0101, 0x0000, 0x4480, 0x0000,
      {K(200, 128), K(90, 60), K(190, 20), K(128, 0), K(110, 20), K(90, 0)}, 0, PULSE},
     /* glass: only the high partials, all moving */
-    {{0, 0, 0, 2, 0, 4, 0, 6, 7, 8, 6, 5, 4, 3, 2, 2}, 0x1FFF, 0x0550, 0x4081, 0x0000,
+    {{0, 0, 0, 32, 0, 64, 0, 96, 112, 128, 96, 80, 64, 48, 32, 32}, 0x1FFF, 0x0550, 0x4081, 0x0000,
      {K(200, 128), K(120, 220), K(230, 30), K(128, 0), K(140, 90), K(210, 150)}, 0, PULSE},
     /* growl: everything, folded, pulsing through a tight filter */
-    {{8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8}, 0x0000, 0x0000, 0x4000, 0x8888,
+    {{128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128}, 0x0000, 0x0000, 0x4000, 0x8888,
      {K(150, 128), K(60, 80), K(70, 170), K(128, 150), K(180, 60), K(60, 110)}, -12, PULSE},
     /* swarm: a cluster, every partial beating and breathing */
-    {{5, 5, 5, 5, 5, 5, 5, 5, 4, 4, 4, 3, 3, 2, 2, 1}, 0xFFFF, 0xFFFF, 0x6000, 0x0000,
+    {{80, 80, 80, 80, 80, 80, 80, 80, 64, 64, 64, 48, 48, 32, 32, 16}, 0xFFFF, 0xFFFF, 0x6000, 0x0000,
      {K(120, 128), K(190, 200), K(140, 70), K(128, 20), K(255, 255), K(170, 100)}, 0, PULSE},
     /* whistle: one note and a filter that sings by itself */
-    {{8, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0x0000, 0x0000, 0x4000, 0xA0A0,
+    {{128, 32, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0x0000, 0x0000, 0x4000, 0xA0A0,
      {K(128, 128), K(40, 40), K(110, 250), K(128, 0), K(20, 120), K(130, 160)}, 0, PULSE},
     /* minor: three notes, slow */
-    {{8, 5, 4, 2, 3, 1, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0}, 0x7E00, 0x0000, 0x4880, 0x0000,
+    {{128, 80, 64, 32, 48, 16, 32, 0, 16, 0, 0, 0, 0, 0, 0, 0}, 0x7E00, 0x0000, 0x4880, 0x0000,
      {K(120, 128), K(30, 170), K(160, 50), K(128, 0), K(80, 110), K(190, 60)}, 0, PULSE},
     /* buzz: bright, even partials */
-    {{4, 8, 0, 8, 0, 7, 0, 6, 0, 5, 0, 4, 0, 3, 0, 2}, 0x0554, 0x1110, 0x4000, 0x8080,
+    {{64, 128, 0, 128, 0, 112, 0, 96, 0, 80, 0, 64, 0, 48, 0, 32}, 0x0554, 0x1110, 0x4000, 0x8080,
      {K(220, 200), K(150, 100), K(120, 120), K(128, 60), K(120, 40), K(80, 140)}, -5, PULSE},
     /* choir: mid partials like vowel formants */
-    {{6, 3, 2, 7, 8, 4, 1, 1, 2, 5, 4, 1, 0, 0, 0, 0}, 0x1E7C, 0x0000, 0x4880, 0x0000,
+    {{96, 48, 32, 112, 128, 64, 16, 16, 32, 80, 64, 16, 0, 0, 0, 0}, 0x1E7C, 0x0000, 0x4880, 0x0000,
      {K(128, 128), K(80, 190), K(180, 30), K(128, 0), K(160, 130), K(200, 40)}, 7, PULSE},
     /* metal: squeezed partials */
-    {{8, 7, 6, 6, 5, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1, 1}, 0x0F0F, 0xAAAA, 0x4000, 0x0000,
+    {{128, 112, 96, 96, 80, 80, 64, 64, 48, 48, 32, 32, 32, 16, 16, 16}, 0x0F0F, 0xAAAA, 0x4000, 0x0000,
      {K(180, 128), K(100, 110), K(160, 90), K(40, 30), K(70, 60), K(150, 130)}, 0, PULSE},
     /* sub: weight and little else */
-    {{8, 4, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0x4000, 0x0000, 0x4004, 0x0000,
+    {{128, 64, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0x4000, 0x0000, 0x4004, 0x0000,
      {K(60, 128), K(20, 90), K(90, 100), K(128, 40), K(30, 20), K(40, 0)}, -12, PULSE},
     /* pulse: a rhythm on the filter */
-    {{8, 6, 6, 4, 4, 3, 3, 2, 2, 2, 1, 1, 1, 1, 0, 0}, 0x0000, 0x0000, 0x4080, 0x9292,
+    {{128, 96, 96, 64, 64, 48, 48, 32, 32, 32, 16, 16, 16, 16, 0, 0}, 0x0000, 0x0000, 0x4080, 0x9292,
      {K(160, 128), K(60, 60), K(60, 200), K(128, 90), K(100, 40), K(60, 180)}, 0, PULSE},
     /* shimmer: fifths stacked high */
-    {{2, 3, 8, 2, 3, 8, 1, 2, 7, 1, 1, 6, 1, 0, 0, 4}, 0xFFFF, 0x2492, 0x4081, 0x0000,
+    {{32, 48, 128, 32, 48, 128, 16, 32, 112, 16, 16, 96, 16, 0, 0, 64}, 0xFFFF, 0x2492, 0x4081, 0x0000,
      {K(190, 128), K(170, 180), K(220, 40), K(128, 0), K(200, 100), K(230, 170)}, 0, PULSE},
     /* one sine */
-    {{8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0x0000, 0x0000, 0x4000, 0x0000,
+    {{128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0x0000, 0x0000, 0x4000, 0x0000,
      {K(128, 128), K(60, 0), K(255, 0), K(128, 0), K(0, 0), K(0, 0)}, 12, PULSE},
 };
 
@@ -232,7 +238,7 @@ static uint32_t now_ms;                     /* the main loop's time, for control
 
 static void control(uint32_t dt) {
     /* glide */
-    for (int p = 0; p < PARTIALS_N; p++) level[p] += ((float)goal.level[p] * 0.125f - level[p]) * morph;
+    for (int p = 0; p < PARTIALS_N; p++) level[p] += ((float)goal.level[p] * (1.0f / LEVEL_FULL) - level[p]) * morph;
     for (int g = 0; g < PAGES; g++)
         for (int i = 0; i < 2; i++) knob[g][i] += ((float)goal.knob[g][i] * (1.0f / 255.0f) - knob[g][i]) * morph;
 
@@ -549,8 +555,8 @@ static void midi_cc(int cc, int v) {
             }
     if (cc >= CC_LEVEL && cc < CC_LEVEL + PARTIALS_N) {
         int p = cc - CC_LEVEL;
-        goal.level[p] = (uint8_t)((v * 8 + 63) / 127);
-        level[p] = (float)goal.level[p] * 0.125f;
+        goal.level[p] = (uint8_t)(v == 127 ? LEVEL_FULL : v);   /* the value itself; 127 = full */
+        level[p] = (float)goal.level[p] * (1.0f / LEVEL_FULL);
     }
     if (cc == CC_ATTACK) { goal.pulse[0] = (uint8_t)v255; cc_hit |= 1u << 12; }
     if (cc == CC_DECAY) { goal.pulse[1] = (uint8_t)v255; cc_hit |= 1u << 13; }
@@ -599,7 +605,7 @@ int main(void) {
 
     jt_init();
     for (int i = 0; i <= SINE; i++) sine[i] = jt_sin((float)i * (1.0f / (float)SINE));
-    for (int p = 0; p < PARTIALS_N; p++) remembered[p] = 8;
+    for (int p = 0; p < PARTIALS_N; p++) remembered[p] = LEVEL_FULL;
     jt_tape_init(&tape, tape_buf, TAPE);
     load(&scenes[0]);
     morph = 1.0f;                           /* jump to the first scene, then glide from there */
@@ -666,9 +672,13 @@ int main(void) {
                 turned |= stable;
                 for (int p = 0; p < PARTIALS_N; p++) {
                     if (!(stable >> (15 - p) & 1)) continue;
-                    int v = goal.level[p] + steps;
-                    goal.level[p] = (uint8_t)(v < 0 ? 0 : v > 8 ? 8 : v);
-                    level[p] = (float)goal.level[p] * 0.125f;
+                    /* to the next multiple of LEVEL_CLICK in the turn's direction, so a level a
+                     * CC left between two steps lands on the grid first: 13 -> 16 up, 8 down */
+                    int v = goal.level[p];
+                    v = steps > 0 ? (v / LEVEL_CLICK + steps) * LEVEL_CLICK
+                                  : ((v + LEVEL_CLICK - 1) / LEVEL_CLICK + steps) * LEVEL_CLICK;
+                    goal.level[p] = (uint8_t)(v < 0 ? 0 : v > LEVEL_FULL ? LEVEL_FULL : v);
+                    level[p] = (float)goal.level[p] * (1.0f / LEVEL_FULL);
                 }
             } else if (page == FILTER) {
                 if (clock_on(t)) {                          /* the step's length, in 16ths */
@@ -720,7 +730,7 @@ int main(void) {
             case PARTIALS:
                 if (goal.level[k]) { remembered[k] = goal.level[k]; goal.level[k] = 0; }
                 else goal.level[k] = remembered[k];
-                level[k] = (float)goal.level[k] * 0.125f;
+                level[k] = (float)goal.level[k] * (1.0f / LEVEL_FULL);
                 break;
             case MOTION: goal.breathe ^= b; break;
             case FILTER: goal.steps ^= b; break;
