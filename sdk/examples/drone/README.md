@@ -18,7 +18,7 @@ make APP=drone flash
 | CHORD (ARP) | The notes, up to four | Spread | Drift | Transpose |
 | SPACE (SETTINGS) | 16 scenes: tap to morph to one, hold a second to store | Reverb | Echo | Morph time |
 
-SELECT press silences it and brings it back. A USB MIDI note sets the root.
+SELECT press silences it and brings it back.
 
 Every page that has 16 of something numbers them 1 to 16 on one row near the bottom edge, in
 the order of the keys (1 = the lowest key). A mark below a number is that page's indicator:
@@ -44,6 +44,33 @@ On a lit step the pulse rises in a straight line over the attack time, then fall
 its height over the decay time. At its height it opens the cutoff by the amount of the way
 from the CUTOFF knob's setting to fully open. The factory scenes start with attack 0, decay
 191 ms and amount 70 %, the pulse drone had before it had these settings.
+
+## MIDI
+
+Drone listens on every channel, over USB and on the JT-4000M's MIDI socket. A note sets the
+root (note on only), program change 0 to 15 morphs to scene 1 to 16, and these CCs set the
+values the knobs, keys and SELECT set:
+
+| CC | Sets | Range |
+|---|---|---|
+| 14 to 29 | Level of partial 1 to 16 | 0 to 8; 0 is off |
+| 102, 103 | PARTIALS: tilt, odd / even | full knob range |
+| 72, 70 | MOTION: rate, depth | full knob range |
+| 74, 71 | FILTER: cutoff, resonance | full knob range |
+| 85, 86, 47 | Filter pulse: attack, decay, amount | 0 to 500 ms, 50 ms to 4 s, 0 to 100 % |
+| 110 | Pulse speed | 0 = 2 s a step, 127 = 40 ms a step |
+| 104, 105 | WARP: stretch, fold | full knob range |
+| 106, 107 | CHORD: spread, drift | full knob range |
+| 108, 109 | SPACE: reverb, echo | full knob range |
+| 111 | Morph time | 0 = fastest, 127 = slowest |
+| 112 | Transpose | 64 = none, 40 to 88 = -24 to +24 semitones |
+
+CC 74, 71, 72, 70, 85, 86 and 47 are the numbers the stock firmware uses for cutoff,
+resonance, LFO 1 speed and amount, and VCF attack, decay and envelope amount, so a controller
+set up for the stock firmware moves the nearest drone parameters. The others are numbers the
+MIDI standard leaves undefined. A CC changes the value at once, without a glide. A knob
+takes the value back once it moves by about 90 of 4095, as after a page change. Which
+partials breathe or beat, the steps and the notes are not reachable by CC.
 
 ## How the sound is made
 

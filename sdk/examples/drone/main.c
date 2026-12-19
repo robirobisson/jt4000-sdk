@@ -19,7 +19,10 @@
  *                      to one, hold to store
  *
  *   SELECT press       silence / sound
- *   USB MIDI note      sets the root note
+ *
+ *   MIDI (USB and the JT-4000M's socket, any channel): a note sets the root, program change
+ *   0..15 morphs to a scene, and CCs set values: see CC_KNOB and midi_cc() below, and the
+ *   table in README.md.
  */
 #include "jt4000.h"
 #include "jt_dsp.h"
@@ -462,6 +465,56 @@ static void draw_space(int current, uint32_t flash) {
     if (flash) frame(0, 14, 128, 10);
 }
 
+/* MIDI CC, any channel, from USB or the JT-4000M's socket. Where a stock CC means the same
+ * kind of thing it keeps its number (docs/FIRMWARE-MAP.md: 74 cutoff, 71 resonance, 70 and 72
+ * LFO1 amount and speed, 85 and 86 VCF attack and decay, 47 VCF envelope amount); the rest
+ * use numbers the MIDI standard leaves undefined (14..31, 102..119). */
+static const uint8_t CC_KNOB[PAGES][2] = {
+    {102, 103},                             /* PARTIALS: tilt, odd / even */
+    {72, 70},                               /* MOTION: rate, depth */
+    {74, 71},                               /* FILTER: cutoff, resonance */
+    {104, 105},                             /* WARP: stretch, fold */
+    {106, 107},                             /* CHORD: spread, drift */
+    {108, 109},                             /* SPACE: reverb, echo */
+};
+#define CC_LEVEL 14                         /* 14..29: the level of partial 1..16 */
+#define CC_ATTACK 85
+#define CC_DECAY 86
+#define CC_AMOUNT 47
+#define CC_STEP 110                         /* pulse speed: 0 = 2 s a step .. 127 = 40 ms */
+#define CC_MORPH 111                        /* morph time: 0 = fastest .. 127 = slowest */
+#define CC_TRANSPOSE 112                    /* 64 = none, 40..88 = -24..+24 semitones */
+
+/* bit 2 * page + knob: a CC set what that knob sets; bits 12 and 13: the pulse's attack
+ * and decay. The main loop hands such a knob back to the takeover rule, so a knob that
+ * already owned its value does not write its own position over the CC's at once. */
+static uint16_t cc_hit;
+
+static void midi_cc(int cc, int v) {
+    int v255 = v * 255 / 127;
+    for (int g = 0; g < PAGES; g++)
+        for (int i = 0; i < 2; i++)
+            if (cc == CC_KNOB[g][i]) {
+                goal.knob[g][i] = (uint8_t)v255;
+                knob[g][i] = (float)v255 * (1.0f / 255.0f);
+                cc_hit |= (uint16_t)(1u << (2 * g + i));
+            }
+    if (cc >= CC_LEVEL && cc < CC_LEVEL + PARTIALS_N) {
+        int p = cc - CC_LEVEL;
+        goal.level[p] = (uint8_t)((v * 8 + 63) / 127);
+        level[p] = (float)goal.level[p] * 0.125f;
+    }
+    if (cc == CC_ATTACK) { goal.pulse[0] = (uint8_t)v255; cc_hit |= 1u << 12; }
+    if (cc == CC_DECAY) { goal.pulse[1] = (uint8_t)v255; cc_hit |= 1u << 13; }
+    if (cc == CC_AMOUNT) goal.pulse[2] = (uint8_t)v255;
+    if (cc == CC_STEP) step_ms = 2000.0f * jt_exp2((float)v * (-5.6439f / 127.0f));    /* log2 50 */
+    if (cc == CC_MORPH) morph = 0.5f * jt_exp2((float)v * (-7.9658f / 127.0f));        /* log2 250 */
+    if (cc == CC_TRANSPOSE) {
+        int t = v - 64;
+        goal.transpose = (int8_t)(t < -24 ? -24 : t > 24 ? 24 : t);
+    }
+}
+
 /* bit n = the button of page n, bit 6 = SELECT pressed; debounced as in examples/speak */
 static uint8_t buttons(void) {
     static uint8_t state, count[7];
@@ -633,11 +686,25 @@ int main(void) {
             }
         }
 
-        while (jt_midi_get(ev))
-            if ((ev[0] & 0x0F) == 9 && ev[3]) {
+        while (jt_midi_get(ev)) {
+            int kind = ev[0] & 0x0F;
+            if (kind == 9 && ev[3]) {
                 int v = ev[2] - (ROOT + 1);
                 goal.transpose = (int8_t)(v < -24 ? -24 : v > 24 ? 24 : v);
+            } else if (kind == 0xB) {
+                midi_cc(ev[2], ev[3]);
+            } else if (kind == 0xC && ev[2] < 16) {          /* program change 0..15: morph to a scene */
+                load(&scenes[ev[2]]);
+                current = ev[2];
+                cc_hit = 0x3FFF;                            /* as a tap on a scene key */
             }
+        }
+        for (int i = 0; i < 2; i++)
+            if (cc_hit >> (pulse_edit_was && page == FILTER ? 12 + i : 2 * page + i) & 1) {
+                anchor[i] = jt_pot(i == 0 ? JT_ADC_CUTOFF : JT_ADC_RESONANCE);
+                owns[i] = 0;
+            }
+        cc_hit = 0;
 
         control(dt);
 
