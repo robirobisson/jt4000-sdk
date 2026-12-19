@@ -8,8 +8,9 @@ Everything here has run on a real JT-4000 Micro at the full 170 MHz clock.
 The same image also supports the JT-4000M (the version with a MIDI socket): it finds out at
 start-up which synth it is on, uses the JT-4000M's display pin and reads its MIDI socket.
 That support is built from the JT-4000M's stock firmware and runs in the simulator
-(`--board m`). It has not been tried on a JT-4000M; see "JT-4000M differences" in
-`../docs/HARDWARE.md`.
+(`--board m`). On a JT-4000M, `examples/boardcheck` detected the synth, and its display, touch
+keys, knobs, USB MIDI and MIDI socket worked (2026-12-17); the other examples have not been run on
+one. See "JT-4000M differences" in `../docs/HARDWARE.md`.
 
 ## Requirements
 
@@ -42,7 +43,8 @@ To return to stock firmware: `uv run ../tools/flash.py flash ../firmware/JT-4000
 |---|---|
 | `jt_init()` | 170 MHz clock, GPIO, display, lights, knobs, keyboard |
 | `jt_delay_ms(ms)` | blocking delay (SysTick, polled) |
-| `jt_board()` | `JT_BOARD_MICRO` or `JT_BOARD_M`, found by `jt_init`; `DEFS=-DJT_BOARD_FORCE=JT_BOARD_M` skips the test |
+| `jt_board()` | `JT_BOARD_MICRO` or `JT_BOARD_M`, found by `jt_init`; `DEFS=-DJT_BOARD_FORCE=JT_BOARD_M` overrides the result |
+| `jt_board_readings(&pa15, &pb0)` | how many of the test's 64 readings had PA15 high and PB0 high; measured also when forced |
 | `jt_oled_clear/pixel/text/flush` | 128×32 frame buffer; 8×8 font gives 16×4 characters |
 | `jt_oled_line`, `jt_oled_text_big`, `jt_oled_get`, `jt_oled_invert` | lines, scaled text, pixel read-back, whole-panel invert |
 | `jt_button_osc()`, `jt_button_settings()` | the two buttons wired to the MCU |
@@ -111,6 +113,7 @@ plays it. See the main README.
 |---|---|
 | `hello`, `panel`, `bringup` | display, inputs, start-up stages |
 | `tone` | one oscillator, keyboard, USB MIDI notes and CCs |
+| `boardcheck` | Shows which synth `jt_board()` found and the pin readings behind it (`jt_board_readings()`), knob, key and button readings, and every MIDI event from the JT-4000M's socket and from USB; the button lights repeat the result for a dark display. Controls in `examples/boardcheck/README.md`. |
 | `soundbox` | An ambient sound box with no text: a generator plays notes from a scale, six buttons open six animated scenes and the two knobs shape the open one. Shows echo, grains, reverb and a boot animation. |
 | `trance` | A seven-saw supersaw with a trance gate, tempo-synced delay, presets, and built-in riffs and an arpeggiator that follow the held key. `tools/riff.py` imports MIDI files as extra riffs. |
 | `demo` | A demoscene-style demo: an eight-part tracker with a speaking voice plays 56 bars, with pictures such as a starfield, a shaded cube and plasma timed from the audio sample count. Keys, knobs and SELECT change it while it plays; it ends as a four-voice synth. |

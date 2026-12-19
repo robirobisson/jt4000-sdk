@@ -37,15 +37,15 @@ ACK, NACK = 0x79, 0x1F
 BASE = 0x08008000
 CHUNK = 32
 VID = 0x1397  # Behringer
-# Bootloader USB product IDs. 127E: "JT-4000 MICRO BOOTLOADER" (verified). 12C8: the
-# JT-4000M's, from SynthTribe's device list (Devices/JT-4000 MICRO/config.json); not yet
-# seen on a synth.
+# Bootloader USB product IDs. 127E: "JT-4000 MICRO BOOTLOADER" (verified). 12C8:
+# "JT-4000M MICRO BOOTLOADER" (verified 2026-12-17).
 PIDS = (0x127E, 0x12C8)
 CHIP_ID = bytes([0x01, 0x04, 0x21])
-# The info string: BE_ + product code + _BOOT + a version digit. The JT-4000 Micro's is
-# BE_P0EJW_BOOT9 (verified). The JT-4000M's product code is not known, so any code is
-# accepted; the USB ID and the chip ID still have to match.
-INFO = re.compile(rb"BE_P0[0-9A-Z]{3}_BOOT")
+# The info string. JT-4000 Micro: BE_P0EJW_BOOT9 (verified); BE_ + product code + _BOOT +
+# a version digit, so any product code is accepted. JT-4000M: 0722-ACI_BOOTA (verified
+# 2026-12-17), its board name + _BOOT + a version letter; the Micro's board is 0722-ABR.
+# The USB ID and the chip ID still have to match.
+INFO = re.compile(rb"BE_P0[0-9A-Z]{3}_BOOT|0722-ACI_BOOT")
 
 
 def find_serial() -> str | None:

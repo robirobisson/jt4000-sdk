@@ -17,10 +17,14 @@ void jt_reset(void);              /* system reset */
  * data/command line is on another pin and the keyboard's key-down line is not connected.
  * jt_gpio_init (part of jt_init) finds out by reading two pins as inputs, before it drives
  * either; jt_board() returns JT_BOARD_MICRO until then. Build with
- * DEFS=-DJT_BOARD_FORCE=JT_BOARD_M (or JT_BOARD_MICRO) to skip the test. */
+ * DEFS=-DJT_BOARD_FORCE=JT_BOARD_M (or JT_BOARD_MICRO) to override its result. */
 #define JT_BOARD_MICRO 0          /* JT-4000 Micro */
 #define JT_BOARD_M     1          /* JT-4000M Micro */
 int jt_board(void);
+/* What the test saw: how many of its 64 readings had PA15 high and PB0 high (pull-downs
+ * on). Expected about 64 and 0 on a JT-4000M, 0 and 64 on a JT-4000 Micro. Measured also
+ * when JT_BOARD_FORCE is set; examples/boardcheck shows them. */
+void jt_board_readings(int *pa15_high, int *pb0_high);
 
 /* The steps of jt_init, exposed for bring-up tests. */
 void jt_clock_170mhz(void);       /* HSE crystal + PLL; a no-op when the bootloader left it running */

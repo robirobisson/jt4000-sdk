@@ -88,6 +88,12 @@ void jt_oled_init(void);
 static int board = JT_BOARD_MICRO;
 int jt_board(void) { return board; }
 
+static uint8_t seen_pa15, seen_pb0;
+void jt_board_readings(int *pa15_high, int *pb0_high) {
+    *pa15_high = seen_pa15;
+    *pb0_high = seen_pb0;
+}
+
 /* Tell the two synths apart without driving a pin. PA15 and PB0 are read as inputs with
  * the internal pull-downs (about 40 kOhm):
  *
@@ -100,12 +106,9 @@ int jt_board(void) { return board; }
  * (Stock 1.1.5 sets PA15 as an output and PB0 as an ADC input; stock JT-4000M 1.1.6 sets
  * PA15 as USART2 RX and PB0 as an output: its routines at 0x0800EB78 and 0x0800DB9C.)
  * A JT-4000M needs both signs: PA15 seen high and PB0 never high. Anything else is
- * treated as a JT-4000 Micro. Verified on a JT-4000 Micro (2026-11-24); not yet tried on
- * a JT-4000M. */
+ * treated as a JT-4000 Micro. Verified on a JT-4000 Micro (2026-11-24: PB0 high) and a
+ * JT-4000M (2026-12-17: PA15 high in 62 of 64 readings with a clock running, PB0 in none). */
 static void detect_board(void) {
-#ifdef JT_BOARD_FORCE
-    board = JT_BOARD_FORCE;
-#else
     int pa15_high = 0, pb0_high = 0;
     mode(GPIOA, 15, 0); mode(GPIOB, 0, 0);
     GPIOA->PUPDR = (GPIOA->PUPDR & ~(3u << 30)) | (2u << 30);       /* pull-down */
@@ -118,6 +121,11 @@ static void detect_board(void) {
     }
     GPIOA->PUPDR &= ~(3u << 30);
     GPIOB->PUPDR &= ~3u;
+    seen_pa15 = (uint8_t)pa15_high;                 /* kept for jt_board_readings, also when forced */
+    seen_pb0 = (uint8_t)pb0_high;
+#ifdef JT_BOARD_FORCE
+    board = JT_BOARD_FORCE;
+#else
     board = pa15_high && !pb0_high ? JT_BOARD_M : JT_BOARD_MICRO;
 #endif
 }

@@ -76,6 +76,7 @@ void jt_encoder_init(void) {}
 void jt_usb_init(void) {}
 void jt_midi_socket_init(void) {}
 int jt_board(void) { return JT_BOARD_MICRO; }
+void jt_board_readings(int *pa15_high, int *pb0_high) { *pa15_high = 0; *pb0_high = 64; }
 void jt_poll_escape(void) {}
 
 #ifdef __wasm__
