@@ -137,6 +137,14 @@ static struct {
 } arp;
 
 /* ---- helpers ---- */
+/* jt_sin() takes a phase of 0..1 and does not wrap: past 1 its parabola grows without
+ * bound. Seconds since power-on passed straight in made the TERRAIN camera spin off the
+ * screen after 7 s and the drawing slower every second (seen on a JT-4000M, 2026-12-18). */
+static float wrap01(float x) {
+    x -= (float)(int)x;
+    return x < 0.0f ? x + 1.0f : x;
+}
+
 static float clampf(float x, float lo, float hi) {
     return x < lo ? lo : (x > hi ? hi : x);
 }
@@ -544,9 +552,9 @@ static void draw_3d_terrain(float t_sec, float pos, float lvl) {
     for (int x = 0; x < JT_OLED_W; x++) horizon[x] = JT_OLED_H;
 
     /* Gentle camera yaw oscillation for unmistakable 3D depth */
-    float yaw = 0.055f * jt_sin(t_sec * 0.14f);   /* turns (0..1 = 2pi) */
-    float cy = jt_sin(yaw + 0.25f);
-    float sy = jt_sin(yaw);
+    float yaw = 0.055f * jt_sin(wrap01(t_sec * 0.14f));   /* turns (0..1 = 2pi) */
+    float cy = jt_sin(wrap01(yaw + 0.25f));
+    float sy = jt_sin(wrap01(yaw));
     float amp_scale = 0.28f + 0.16f * lvl;
 
     /* 8 slices across the 16 frames, drawn front (z = -1) to back (z = +1) */
@@ -683,7 +691,7 @@ static void draw_3d_spectrum(float t_sec, float pos, float lvl) {
     jt_oled_line(4, 29, 14, 24, true);
     jt_oled_line(123, 29, 113, 24, true);
 
-    float sway = 2.0f * jt_sin(t_sec * 0.22f);
+    float sway = 2.0f * jt_sin(wrap01(t_sec * 0.22f));
     float boost = 1.0f + 0.35f * lvl;
 
     for (int h = 0; h < WT_H_LO; h++) {
