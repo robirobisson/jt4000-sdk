@@ -1,0 +1,102 @@
+DRONE - MIDI IMPLEMENTATION
+===========================
+
+Receives on all 16 channels, over USB and on the JT-4000M's MIDI socket (5-pin DIN).
+Drone sends no MIDI.
+
+Type:
+  unipolar  0 is the minimum, 127 the maximum
+  bipolar   64 is the centre (neutral); below and above go in opposite directions
+  stepped   a fixed number of options; each option covers a band of CC values
+            (switch = 2 options)
+
+Continuous values use 128 steps: CC value v becomes v x 255 / 127 internally (0..255).
+A CC sets its value at once, without gliding. A knob takes the value back once it moves
+by about 90 of 4095, as after a page change.
+
+
+CONTROL CHANGE
+--------------
+
+CC      Parameter                  Page        Type       Range / meaning
+------  -------------------------  ----------  ---------  -----------------------------------------
+14-29   Level of partial 1-16      PARTIALS    unipolar   0 = off .. 127 = full, 128 levels
+        (CC 14 = partial 1 =                              internal level 0..128: CC 0-126 set
+        fundamental = lowest key,                         the level to the CC value, CC 127 sets
+        CC 29 = partial 16)                               128 (full). A SELECT click on PARTIALS
+                                                          moves to the next multiple of 8
+                                                          (16 steps: 0, 8 .. 120, 128)
+
+102     Tilt                       PARTIALS    unipolar   0 = darkest (-12 dB per octave up)
+                                                          127 = flat (all partials at their level)
+103     Odd / even balance         PARTIALS    bipolar    0 = odd partials only (even silent)
+                                                          64 = both at full level
+                                                          127 = even partials only (odd silent,
+                                                                including the fundamental)
+
+72      Motion rate                MOTION      unipolar   breathing speed, slow to fast
+                                                          (rises with the square of the value)
+70      Motion depth               MOTION      unipolar   0 = no breathing .. 127 = full depth
+
+74      Cutoff                     FILTER      unipolar   analog filter cutoff, closed to open
+71      Resonance                  FILTER      unipolar   0 = none .. 127 = self-oscillation
+
+85      Pulse attack               FILTER      unipolar   0 .. 500 ms (finer at the short end)
+86      Pulse decay                FILTER      unipolar   50 ms .. 4 s (time to fall to 5 %),
+                                                          even ratio per step
+47      Pulse amount               FILTER      unipolar   0 .. 100 % of the way from the cutoff
+                                                          to fully open
+
+110     Pulse speed                FILTER      depends on the step mode (CC 113):
+                                               free:      unipolar   0 = 2 s .. 127 = 40 ms a step
+                                                                     (even ratio per step)
+                                               synced:    stepped    30 .. 300 BPM, 128 options,
+                                                                     about 2.1 BPM apart;
+                                                                     a step is a 16th note
+                                               synced,    stepped    16 options: 1/16 .. 16/16
+                                               MIDI                  step length; option =
+                                               clock in:             1 + v x 15 / 127
+113     Step mode                  FILTER      switch     0-63 = free, 64-127 = synced
+
+104     Stretch                    WARP        bipolar    0 = squeezed partials
+                                                          64 = harmonic (natural series)
+                                                          127 = stretched (bell-like)
+105     Fold                       WARP        unipolar   0 = no wavefolding .. 127 = most
+
+106     Spread                     CHORD       unipolar   0 = notes in tune .. 127 = most detuned
+107     Drift                      CHORD       unipolar   0 = steady pitch .. 127 = most wander
+
+108     Reverb                     SPACE       unipolar   0 = dry .. 127 = most reverb
+109     Echo                       SPACE       unipolar   0 = no echo .. 127 = most echo and
+                                                          feedback
+111     Morph time                 SPACE       unipolar   0 = fastest .. 127 = slowest glide
+                                                          between scenes (even ratio per step)
+
+112     Transpose                  (all)       bipolar,   64 = none; 1 semitone per value;
+                                               stepped    40 = -24 .. 88 = +24 semitones
+                                                          (0-40 -> -24, 88-127 -> +24)
+
+
+OTHER MESSAGES
+--------------
+
+Message          Type       Meaning
+---------------  ---------  -------------------------------------------------------------
+Note on          stepped    sets the transpose: note 36 (C2) = none, each note above or below
+                            = one semitone up or down, limited to -24 .. +24 (notes 12-60);
+                            note off and velocity 0 are ignored
+Program change   stepped    16 options: program 0-15 morphs to scene 1-16;
+                            programs 16-127 are ignored
+Clock (F8)       -          in synced mode, the clock drives the steps; drone's own
+                            tempo returns 0.5 s after the last tick; ignored in free mode
+Start (FA)       -          the next clock tick plays step 1
+Stop, Continue   -          ignored; when the ticks stop, drone's own tempo takes over
+                            after 0.5 s
+
+
+Not reachable by MIDI: which partials breathe (MOTION) or beat (WARP), which steps pulse
+(FILTER), which chord notes are on (CHORD), storing a scene, and mute.
+
+CC 74, 71, 72, 70, 85, 86 and 47 are the numbers the stock firmware uses for cutoff,
+resonance, LFO 1 speed and amount, and VCF attack, decay and envelope amount. The other
+CC numbers are undefined in the MIDI standard.
