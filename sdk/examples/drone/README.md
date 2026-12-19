@@ -19,6 +19,17 @@ make APP=drone flash
 
 SELECT press silences it and brings it back. A USB MIDI note sets the root.
 
+Every page that has 16 of something numbers them 1 to 16 on one row near the bottom edge, in
+the order of the keys (1 = the lowest key). A mark below a number is that page's indicator:
+
+- **PARTIALS, MOTION**: 16 bars, the partials' levels; partial 1 is the fundamental. A mark
+  below a number means that partial breathes (MOTION), and a frame around a bar means its key
+  is touched. The right quarter draws one cycle of the wave the partials make.
+- **FILTER**: the 16 steps, filled when they pulse the filter; a mark below the step playing.
+- **WARP**: a mark below the number of each partial that beats. Above the numbers, a line per
+  partial at its stretched pitch.
+- **SPACE**: the 16 scenes, the current one filled.
+
 A knob does nothing after a page change until you move it, so opening a page does not
 change the sound. A scene holds the partials, notes, steps and all twelve knob settings.
 Stored scenes are forgotten at power-off.

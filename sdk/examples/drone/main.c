@@ -275,51 +275,86 @@ static void frame(int x, int y, int w, int h) {
     for (int j = y; j < y + h; j++) { jt_oled_pixel(x, j, true); jt_oled_pixel(x + w - 1, j, true); }
 }
 
-/* 16 bars on the left half; `dots` marks some of them, `held` are the touched keys */
+/* Digits 0..9, 3 x 5 pixels: five rows of three bits, top row first, left pixel = 4. */
+static const uint16_t DIGIT[10] = {
+    075557, 026227, 071747, 071717, 055711, 074717, 074757, 071111, 075757, 075717,
+};
+static void digit(int x, int y, int d) {
+    for (int r = 0; r < 5; r++)
+        for (int c = 0; c < 3; c++)
+            if (DIGIT[d] >> (3 * (4 - r) + (2 - c)) & 1) jt_oled_pixel(x + c, y + r, true);
+}
+
+/* 1..16 centred under something w pixels wide at x, top at y. Numbers 10..16 draw their
+ * "1" one pixel wide (5 pixels in all), so they fit under a 4-pixel bar. */
+#define NUM_Y 24
+#define MARK_Y 30                           /* indicators sit below the numbers, on the bottom edge */
+static void number(int x, int w, int y, int n) {
+    int off = w - (n < 10 ? 3 : 5);
+    x += off >= 0 ? off / 2 : -((1 - off) / 2);
+    if (n >= 10) { block(x, y, 1, 5); x += 2; n -= 10; }
+    digit(x, y, n);
+}
+
+/* 16 slots 8 pixels apart across the display, for steps, scenes and beating partials */
+#define SLOT_X(s) (1 + 8 * (s))
+
+/* 16 bars, 6 pixels apart, numbered 1..16 like the partials and their keys. `dots` marks
+ * some of them below their numbers, `held` frames the touched keys. The bars leave x 97..127
+ * to wave(). */
+#define BAR_X(p) (1 + 6 * (p))
 static void bars(const float *v, uint16_t dots, uint16_t held) {
     for (int p = 0; p < PARTIALS_N; p++) {
-        int h = (int)(v[p] * 26.0f + 0.5f), x = p * 4;
-        if (h > 26) h = 26;
-        if (h > 0) block(x, 31 - h, 3, h);
-        else jt_oled_pixel(x + 1, 31, true);
-        if (dots >> (15 - p) & 1) block(x, 0, 3, 2);
-        if (held >> (15 - p) & 1) frame(x - 1 < 0 ? 0 : x - 1, 3, 5, 29);
+        int h = (int)(v[p] * 20.0f + 0.5f), x = BAR_X(p);
+        if (h > 20) h = 20;
+        if (h > 0) block(x, 22 - h, 4, h);
+        else jt_oled_pixel(x + 1, 21, true);
+        if (dots >> (15 - p) & 1) block(x, MARK_Y, 4, 2);
+        if (held >> (15 - p) & 1) {             /* open at the bottom, so its number stays readable */
+            block(x - 1, 0, 6, 1);
+            block(x - 1, 0, 1, 22);
+            block(x + 4, 0, 1, 22);
+        }
+        number(x, 4, NUM_Y, p + 1);
     }
 }
 
-/* one cycle of the wave these levels make, on the right half */
+/* one cycle of the wave these levels make, on the right 30 pixels */
+#define WAVE_X 97
+#define WAVE_W 30
 static void wave(const float *a) {
     float total = 0.0f;
     int last = 16;
     for (int p = 0; p < PARTIALS_N; p++) total += a[p];
     if (total < 0.01f) total = 0.01f;
-    for (int x = 0; x < 60; x++) {
+    for (int x = 0; x < WAVE_W; x++) {
         float y = 0.0f;
         for (int p = 0; p < PARTIALS_N; p++)
-            if (a[p] > 0.004f) y += a[p] * sine[((p + 1) * x * SINE / 60) & (SINE - 1)];
+            if (a[p] > 0.004f) y += a[p] * sine[((p + 1) * x * SINE / WAVE_W) & (SINE - 1)];
         int py = 16 - (int)(y / total * 26.0f);
         if (py < 0) py = 0;
         if (py > 31) py = 31;
-        if (x) jt_oled_line(67 + x - 1, last, 67 + x, py, true);
+        if (x) jt_oled_line(WAVE_X + x - 1, last, WAVE_X + x, py, true);
         last = py;
     }
 }
 
 static void draw_filter(void) {
     int cx = 6 + (int)((knob[FILTER][0] + pulse * (1.0f - knob[FILTER][0]) * 0.7f) * 112.0f);
-    int peak = (int)(knob[FILTER][1] * 11.0f), last = 12;
+    int peak = (int)(knob[FILTER][1] * 7.0f), last = 7;
     for (int x = 0; x < JT_OLED_W; x++) {
-        int y = 12;
-        if (x > cx) y = 12 + (x - cx) * 2;
-        else if (cx - x < 8) y = 12 - peak * (8 - (cx - x)) / 8;
-        if (y > 20) y = 20;
+        int y = 7;
+        if (x > cx) y = 7 + (x - cx) * 2;
+        else if (cx - x < 8) y = 7 - peak * (8 - (cx - x)) / 8;
+        if (y > 12) y = 12;
         if (x) jt_oled_line(x - 1, last, x, y, true);
         last = y;
     }
     for (int s = 0; s < 16; s++) {
-        if (goal.steps >> (15 - s) & 1) block(s * 8 + 1, 25, 6, 6);
-        else frame(s * 8 + 1, 25, 6, 6);
-        if (s == step_now) block(s * 8 + 2, 22, 4, 2);
+        if (goal.steps >> (15 - s) & 1) block(SLOT_X(s), 16, 6, 6);
+        else frame(SLOT_X(s), 16, 6, 6);
+        if (s == step_now) block(SLOT_X(s) + 1, MARK_Y, 4, 2);
+        number(SLOT_X(s), 6, NUM_Y, s + 1);
     }
 }
 
@@ -327,10 +362,13 @@ static void draw_warp(uint32_t t) {
     float stretch = 1.0f + (knob[WARP][0] - 0.5f) * 0.7f;
     for (int p = 0; p < PARTIALS_N; p++) {
         int x = 2 + (int)(LOG2[p] * stretch * 23.0f);
-        int h = 3 + (int)(level[p] * 24.0f);
+        int h = 2 + (int)(level[p] * 19.0f);
+        bool beats = goal.beat >> (15 - p) & 1;
+        if (beats) block(SLOT_X(p) + 1, MARK_Y, 4, 2);      /* which partials beat, by number */
+        number(SLOT_X(p), 6, NUM_Y, p + 1);
         if (x > 127) continue;
-        if ((goal.beat >> (15 - p) & 1) && ((t >> 7) + (uint32_t)p) & 1) x++;     /* beating partials shiver */
-        for (int y = 31 - h; y < 32; y++) jt_oled_pixel(x, y, true);
+        if (beats && ((t >> 7) + (uint32_t)p) & 1) x++;     /* beating partials shiver */
+        for (int y = 22 - h; y < 22; y++) jt_oled_pixel(x, y, true);
     }
     int f = (int)(knob[WARP][1] * 30.0f);                    /* fold: a wave bending back */
     for (int i = 0; i < f; i++) jt_oled_pixel(127 - i, i % 4 < 2 ? 0 : 1, true);
@@ -351,19 +389,20 @@ static void draw_chord(void) {
 }
 
 static void draw_space(int current, uint32_t flash) {
-    int last = 9;
+    int last = 6;
     for (int x = 0; x < JT_OLED_W; x++) {
-        int y = 9 - scope[x] / 14;
+        int y = 6 - scope[x] / 20;
         if (y < 0) y = 0;
-        if (y > 19) y = 19;
+        if (y > 12) y = 12;
         if (x) jt_oled_line(x - 1, last, x, y, true);
         last = y;
     }
     for (int s = 0; s < 16; s++) {
-        if (s == current) block(s * 8 + 1, 24, 6, 7);
-        else frame(s * 8 + 1, 24, 6, 7);
+        if (s == current) block(SLOT_X(s), 16, 6, 6);
+        else frame(SLOT_X(s), 16, 6, 6);
+        number(SLOT_X(s), 6, NUM_Y, s + 1);
     }
-    if (flash) frame(0, 22, 128, 10);
+    if (flash) frame(0, 14, 128, 10);
 }
 
 /* bit n = the button of page n, bit 6 = SELECT pressed; debounced as in examples/speak */
