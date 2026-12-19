@@ -12,13 +12,29 @@ make APP=drone flash
 |---|---|---|---|---|
 | PARTIALS (OSC) | Partial on / off. Hold keys and turn SELECT: their level | Tilt: dark to bright | Odd / even balance | Transpose |
 | MOTION (LFO) | Which partials breathe | Rate | Depth | Transpose |
-| FILTER | 16 steps that pulse the analog filter | Cutoff | Resonance | Pulse speed |
+| FILTER | 16 steps that pulse the analog filter | Cutoff | Resonance | Pulse speed (see below) |
 | FILTER held | | Pulse attack, 0 to 500 ms | Pulse decay, 50 ms to 4 s | Pulse amount, 0 to 100 % |
 | WARP (AMP) | Which partials beat | Stretch: squeezed, harmonic, bell | Fold | Transpose |
 | CHORD (ARP) | The notes, up to four | Spread | Drift | Transpose |
 | SPACE (SETTINGS) | 16 scenes: tap to morph to one, hold a second to store | Reverb | Echo | Morph time |
 
-SELECT press silences it and brings it back.
+SELECT press silences it and brings it back. With FILTER held, SELECT press switches the
+steps between **free** and **synced** instead:
+
+| Mode | Pulse speed (SELECT turn on FILTER) | Start-up value |
+|---|---|---|
+| Free | Time of a step, 40 ms to 2 s | 220 ms |
+| Synced | Drone's tempo, 30 to 300 BPM, 1 BPM a click; a step is a 16th note | 120 BPM |
+| Synced, MIDI clock arriving | Length of a step, 1/16 to 16/16, one 16th a click | 1/16 |
+
+Drone starts free. In synced mode a MIDI clock takes over as soon as its ticks arrive, and
+drone's own tempo returns 0.5 s after the last tick. A start message makes the next tick
+step 1. Clock ticks are read in the main loop, so a step lands up to about 10 ms after its
+tick (inference from the 8 ms loop, not measured on the synth). Free mode ignores the clock.
+The mode, tempo and step lengths belong to the firmware, not to a scene. After a turn, a
+mode change, or the clock coming or going, the FILTER page shows the timing for 1.5 s:
+`FREE  220 ms`, `SYNC 120 BPM` or `CLOCK  1/16`. While FILTER is held, the same line sits
+under the pulse settings.
 
 Every page that has 16 of something numbers them 1 to 16 on one row near the bottom edge, in
 the order of the keys (1 = the lowest key). A mark below a number is that page's indicator:
@@ -28,8 +44,8 @@ the order of the keys (1 = the lowest key). A mark below a number is that page's
   is touched. The right quarter draws one cycle of the wave the partials make.
 - **FILTER**: the 16 steps, filled when they pulse the filter; a mark below the step playing.
   While FILTER is held, the display shows the pulse instead: attack and decay in ms, the
-  amount in %, and the pulse's shape at full height whatever the amount (10 ms a pixel,
-  compressed when it is longer than the display).
+  amount in %, the step timing, and the pulse's shape at full height whatever the amount
+  (10 ms a pixel, compressed when it is longer than the display).
 - **WARP**: a mark below the number of each partial that beats. Above the numbers, a line per
   partial at its stretched pitch.
 - **SPACE**: the 16 scenes, the current one filled.
@@ -48,8 +64,8 @@ from the CUTOFF knob's setting to fully open. The factory scenes start with atta
 ## MIDI
 
 Drone listens on every channel, over USB and on the JT-4000M's MIDI socket. A note sets the
-root (note on only), program change 0 to 15 morphs to scene 1 to 16, and these CCs set the
-values the knobs, keys and SELECT set:
+root (note on only), program change 0 to 15 morphs to scene 1 to 16, clock and start drive
+synced steps, and these CCs set the values the knobs, keys and SELECT set:
 
 | CC | Sets | Range |
 |---|---|---|
@@ -58,7 +74,8 @@ values the knobs, keys and SELECT set:
 | 72, 70 | MOTION: rate, depth | full knob range |
 | 74, 71 | FILTER: cutoff, resonance | full knob range |
 | 85, 86, 47 | Filter pulse: attack, decay, amount | 0 to 500 ms, 50 ms to 4 s, 0 to 100 % |
-| 110 | Pulse speed | 0 = 2 s a step, 127 = 40 ms a step |
+| 110 | Pulse speed, as the SELECT turn in the current mode | free: 0 = 2 s, 127 = 40 ms a step; synced: 30 to 300 BPM; under clock: 1/16 to 16/16 |
+| 113 | Steps free or synced | 0 to 63 free, 64 to 127 synced |
 | 104, 105 | WARP: stretch, fold | full knob range |
 | 106, 107 | CHORD: spread, drift | full knob range |
 | 108, 109 | SPACE: reverb, echo | full knob range |

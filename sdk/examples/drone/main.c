@@ -12,17 +12,20 @@
  *                      analog filter
  *   FILTER held                                   pulse attack   pulse decay      pulse amount
  *                                                 0..500 ms      50 ms..4 s       0..100 %
+ *   FILTER held + SELECT press: steps free / synced. Pulse speed (SELECT turn on FILTER) is
+ *   then: free, the step time; synced, the tempo in BPM with a step a 16th note; synced
+ *   under MIDI clock, the step length in 16ths (1/16..16/16).
  *   WARP (AMP)         which partials beat        stretch:       fold             transpose
  *                                                 bell..harmonic
  *   CHORD (ARP)        the notes (up to four)     spread         drift            transpose
  *   SPACE (SETTINGS)   16 scenes: tap to morph    reverb         echo             morph time
  *                      to one, hold to store
  *
- *   SELECT press       silence / sound
+ *   SELECT press       silence / sound (with FILTER held: free / synced steps)
  *
  *   MIDI (USB and the JT-4000M's socket, any channel): a note sets the root, program change
- *   0..15 morphs to a scene, and CCs set values: see CC_KNOB and midi_cc() below, and the
- *   table in README.md.
+ *   0..15 morphs to a scene, clock drives synced steps (start: step 1 on the next tick), and
+ *   CCs set values: see CC_KNOB and midi_cc() below, and the table in README.md.
  */
 #include "jt4000.h"
 #include "jt_dsp.h"
@@ -203,10 +206,29 @@ static float pulse_decay_ms(uint8_t d) { return 50.0f * jt_exp2((float)d * (6.32
 /* amount: how far towards fully open the pulse takes the cutoff, 0..1 */
 static float pulse_amount(uint8_t m) { return (float)m * (1.0f / 255.0f); }
 static int step_now;
-static float step_ms = 220.0f;
+static float step_ms = 220.0f;             /* free: the time of a step */
+
+/* Synced steps are 16th notes: at drone's own tempo, or, while MIDI clock arrives, every
+ * `clock_16ths` 16th notes of the clock (6 ticks each at 24 a quarter note). The clock is
+ * read in the main loop, so a step lands up to one loop (about 10 ms) after its tick. */
+static bool synced;
+static int bpm = 120, clock_16ths = 1;
+static uint32_t clock_seen;                 /* time of the last tick, ms */
+static bool clock_heard;                    /* a tick has arrived since power-on */
+static uint32_t clock_ticks;                /* ticks since the last start */
+#define CLOCK_GONE 500                      /* ms without a tick: the clock has stopped */
+
+static bool clock_on(uint32_t t) { return synced && clock_heard && t - clock_seen < CLOCK_GONE; }
 static bool muted;
 
 static void load(const scene_t *s) { goal = *s; }
+
+static void next_step(void) {
+    step_now = (step_now + 1) & 15;
+    if (goal.steps >> (15 - step_now) & 1) pulse_rising = true;
+}
+
+static uint32_t now_ms;                     /* the main loop's time, for control() */
 
 static void control(uint32_t dt) {
     /* glide */
@@ -265,14 +287,17 @@ static void control(uint32_t dt) {
         }
     }
 
-    /* the filter: the knobs, plus a pulse on every lit step */
+    /* the filter: the knobs, plus a pulse on every lit step; under MIDI clock the ticks
+     * advance the steps (next_step() from the main loop) */
     static float step_left;
-    step_left -= (float)dt;
-    if (step_left <= 0.0f) {
-        step_left += step_ms;
-        if (step_left < 0.0f) step_left = step_ms;
-        step_now = (step_now + 1) & 15;
-        if (goal.steps >> (15 - step_now) & 1) pulse_rising = true;
+    if (!clock_on(now_ms)) {
+        float len = synced ? 15000.0f / (float)bpm : step_ms;
+        step_left -= (float)dt;
+        if (step_left <= 0.0f) {
+            step_left += len;
+            if (step_left < 0.0f) step_left = len;
+            next_step();
+        }
     }
     if (pulse_rising) {                     /* a straight rise from where it is now */
         float a = pulse_attack_ms(goal.pulse[0]);
@@ -393,10 +418,30 @@ static char *put_num(char *o, int n, int width) {
     return o;
 }
 
-/* While FILTER is held: the pulse's three settings, and its shape at full height (the amount
- * is in the text): 10 ms a pixel, or less detail when attack and decay together are longer
- * than the display */
-static void draw_pulse(void) {
+/* The step timing as a line of text at row y: free, drone's tempo, or the clock's */
+static void timing_text(uint32_t t, int y) {
+    char text[17], *o = text;
+    const char *w;
+    if (clock_on(t)) {
+        for (w = "CLOCK "; *w; ) *o++ = *w++;
+        o = put_num(o, clock_16ths, 2); *o++ = '/'; *o++ = '1'; *o++ = '6';
+    } else if (synced) {
+        for (w = "SYNC "; *w; ) *o++ = *w++;
+        o = put_num(o, bpm, 3);
+        for (w = " BPM"; *w; ) *o++ = *w++;
+    } else {
+        for (w = "FREE "; *w; ) *o++ = *w++;
+        o = put_num(o, (int)(step_ms + 0.5f), 4);
+        for (w = " ms"; *w; ) *o++ = *w++;
+    }
+    *o = 0;
+    jt_oled_text(0, y, text);
+}
+
+/* While FILTER is held: the pulse's three settings, the step timing, and the pulse's shape
+ * at full height (the amount is in the text): 10 ms a pixel, or less detail when attack and
+ * decay together are longer than the display */
+static void draw_pulse(uint32_t t) {
     float a = pulse_attack_ms(goal.pulse[0]), d = pulse_decay_ms(goal.pulse[1]);
     float m = pulse_amount(goal.pulse[2]);
     char text[17], *o = text;
@@ -405,6 +450,7 @@ static void draw_pulse(void) {
     *o++ = ' '; o = put_num(o, (int)(m * 100.0f + 0.5f), 3); *o++ = '%';
     *o = 0;
     jt_oled_text(0, 0, text);
+    timing_text(t, 9);
     float per_px = (a + d) * (1.0f / 120.0f);
     if (per_px < 10.0f) per_px = 10.0f;
     int last = 31;
@@ -412,7 +458,7 @@ static void draw_pulse(void) {
         float ms = (float)x * per_px, v;
         if (ms < a) v = ms / a;
         else v = jt_exp2(-4.328f * (ms - a) / d);
-        int y = 31 - (int)(v * 21.0f + 0.5f);
+        int y = 31 - (int)(v * 12.0f + 0.5f);
         if (x) jt_oled_line(x - 1, last, x, y, true);
         last = y;
     }
@@ -481,7 +527,9 @@ static const uint8_t CC_KNOB[PAGES][2] = {
 #define CC_ATTACK 85
 #define CC_DECAY 86
 #define CC_AMOUNT 47
-#define CC_STEP 110                         /* pulse speed: 0 = 2 s a step .. 127 = 40 ms */
+#define CC_STEP 110                         /* pulse speed: free 2 s..40 ms a step, synced 30..300 BPM,
+                                               under MIDI clock 1..16 16ths a step */
+#define CC_SYNC 113                         /* 0..63 free, 64..127 synced */
 #define CC_MORPH 111                        /* morph time: 0 = fastest .. 127 = slowest */
 #define CC_TRANSPOSE 112                    /* 64 = none, 40..88 = -24..+24 semitones */
 
@@ -507,7 +555,12 @@ static void midi_cc(int cc, int v) {
     if (cc == CC_ATTACK) { goal.pulse[0] = (uint8_t)v255; cc_hit |= 1u << 12; }
     if (cc == CC_DECAY) { goal.pulse[1] = (uint8_t)v255; cc_hit |= 1u << 13; }
     if (cc == CC_AMOUNT) goal.pulse[2] = (uint8_t)v255;
-    if (cc == CC_STEP) step_ms = 2000.0f * jt_exp2((float)v * (-5.6439f / 127.0f));    /* log2 50 */
+    if (cc == CC_STEP) {                    /* what a SELECT turn on FILTER sets in the current mode */
+        if (clock_on(now_ms)) clock_16ths = 1 + v * 15 / 127;
+        else if (synced) bpm = 30 + v * 270 / 127;
+        else step_ms = 2000.0f * jt_exp2((float)v * (-5.6439f / 127.0f));    /* log2 50 */
+    }
+    if (cc == CC_SYNC) synced = v >= 64;
     if (cc == CC_MORPH) morph = 0.5f * jt_exp2((float)v * (-7.9658f / 127.0f));        /* log2 250 */
     if (cc == CC_TRANSPOSE) {
         int t = v - 64;
@@ -541,6 +594,7 @@ int main(void) {
     uint8_t held = 0, ev[4], remembered[PARTIALS_N];
     uint32_t t_last, key_since = 0, stored_at = 0;
     bool pulse_edit_was = false;
+    uint32_t info_at = 0;                   /* when the step timing last changed, to show it */
     int32_t enc_last;
 
     jt_init();
@@ -578,7 +632,8 @@ int main(void) {
                     anchor[1] = jt_pot(JT_ADC_RESONANCE);
                     owns[0] = owns[1] = 0;
                 }
-        if (pressed & 64) muted = !muted;
+        if ((pressed & 64) && (now & 4)) { synced = !synced; info_at = t; }     /* FILTER held */
+        else if (pressed & 64) muted = !muted;
 
         /* holding FILTER turns the knobs and SELECT to the filter pulse; the knobs start
          * over from where they stand, so neither the pulse nor the cutoff jumps */
@@ -616,9 +671,20 @@ int main(void) {
                     level[p] = (float)goal.level[p] * 0.125f;
                 }
             } else if (page == FILTER) {
-                step_ms *= jt_exp2(-0.12f * (float)steps);
-                if (step_ms < 40.0f) step_ms = 40.0f;
-                if (step_ms > 2000.0f) step_ms = 2000.0f;
+                if (clock_on(t)) {                          /* the step's length, in 16ths */
+                    clock_16ths += steps;
+                    if (clock_16ths < 1) clock_16ths = 1;
+                    if (clock_16ths > 16) clock_16ths = 16;
+                } else if (synced) {                        /* drone's tempo, 1 BPM a click */
+                    bpm += steps;
+                    if (bpm < 30) bpm = 30;
+                    if (bpm > 300) bpm = 300;
+                } else {
+                    step_ms *= jt_exp2(-0.12f * (float)steps);
+                    if (step_ms < 40.0f) step_ms = 40.0f;
+                    if (step_ms > 2000.0f) step_ms = 2000.0f;
+                }
+                info_at = t;
             } else if (page == SPACE) {
                 morph *= jt_exp2(-0.4f * (float)steps);     /* right: slower */
                 if (morph < 0.002f) morph = 0.002f;
@@ -693,6 +759,16 @@ int main(void) {
                 goal.transpose = (int8_t)(v < -24 ? -24 : v > 24 ? 24 : v);
             } else if (kind == 0xB) {
                 midi_cc(ev[2], ev[3]);
+            } else if (kind == 0xF && ev[1] == 0xF8) {      /* clock tick */
+                bool was = clock_on(t);
+                clock_seen = t;
+                clock_heard = true;
+                if (synced && !was) info_at = t;            /* show that the clock took over */
+                if (clock_on(t) && clock_ticks % (uint32_t)(6 * clock_16ths) == 0) next_step();
+                clock_ticks++;
+            } else if (kind == 0xF && ev[1] == 0xFA) {      /* start: the next tick is step 1 */
+                clock_ticks = 0;
+                step_now = 15;
             } else if (kind == 0xC && ev[2] < 16) {          /* program change 0..15: morph to a scene */
                 load(&scenes[ev[2]]);
                 current = ev[2];
@@ -706,13 +782,26 @@ int main(void) {
             }
         cc_hit = 0;
 
+        if (synced && clock_heard && !clock_on(t) && t - clock_seen < CLOCK_GONE + 20)
+            info_at = t;                                    /* show that drone's own tempo is back */
+        now_ms = t;
         control(dt);
 
         jt_oled_clear();
         switch (page) {
         case PARTIALS: bars(level, 0, stable); wave(amp_goal); break;
         case MOTION:   bars(amp_goal, goal.breathe, stable); wave(amp_goal); break;
-        case FILTER:   if (pulse_edit) draw_pulse(); else draw_filter(); break;
+        case FILTER:
+            if (pulse_edit) draw_pulse(t);
+            else {
+                draw_filter();
+                if (info_at && t - info_at < 1500) {       /* 1.5 s in place of the curve */
+                    for (int y = 0; y < 13; y++)
+                        for (int x = 0; x < JT_OLED_W; x++) jt_oled_pixel(x, y, false);
+                    timing_text(t, 2);
+                }
+            }
+            break;
         case WARP:     draw_warp(t); break;
         case CHORD:    draw_chord(); break;
         default:       draw_space(current, stored_at);
