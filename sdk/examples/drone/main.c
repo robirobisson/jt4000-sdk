@@ -25,11 +25,12 @@
  *   SELECT press       silence / sound (with FILTER held: free / synced steps)
  *
  *   MIDI (USB and the JT-4000M's socket, any channel): a note sets the root, program change
- *   0..15 morphs to a scene, clock drives synced steps (start: step 1 on the next tick), and
- *   CCs set values: see CC_KNOB and midi_cc() below, and the table in README.md. Every CC
- *   value that changes on drone goes back out over USB, on the channel last received; CC 89
- *   (0..15) asks for the level of partial 1..16, sent at once on its CC 14..29 on CC 89's
- *   channel, and frames that partial's bar on PARTIALS and MOTION.
+ *   0..15 morphs to a scene, clock drives synced steps (start: step 1 on the next tick; while
+ *   the socket has clock, clock and start from USB are ignored), and CCs set values: see
+ *   CC_KNOB and midi_cc() below, and the table in README.md. Every CC value that changes on
+ *   drone goes back out over USB, on the channel last received; CC 89 (0..15) asks for the
+ *   level of partial 1..16, sent at once on its CC 14..29 on CC 89's channel, and frames that
+ *   partial's bar on PARTIALS and MOTION.
  */
 #include "jt4000.h"
 #include "jt_dsp.h"
@@ -226,6 +227,9 @@ static uint32_t clock_seen;                 /* time of the last tick, ms */
 static bool clock_heard;                    /* a tick has arrived since power-on */
 static uint32_t clock_ticks;                /* ticks since the last start */
 #define CLOCK_GONE 500                      /* ms without a tick: the clock has stopped */
+/* Clock on the JT-4000M's socket wins: while it ticks, clock and start from USB are ignored */
+static uint32_t socket_clock_seen;
+static bool socket_clock_heard;
 
 static bool clock_on(uint32_t t) { return synced && clock_heard && t - clock_seen < CLOCK_GONE; }
 static bool muted;
@@ -841,6 +845,10 @@ int main(void) {
         while (jt_midi_get(ev)) {
             int kind = ev[0] & 0x0F;
             if (kind >= 8 && kind <= 0xE) fb_channel = ev[1] & 0x0F;   /* answer on the sender's channel */
+            if (kind == 0xF && (ev[1] == 0xF8 || ev[1] == 0xFA)) {
+                if ((ev[0] & 0xF0) == JT_MIDI_SOCKET) { socket_clock_seen = t; socket_clock_heard = true; }
+                else if (socket_clock_heard && t - socket_clock_seen < CLOCK_GONE) continue;
+            }
             if (kind == 9 && ev[3]) {
                 int v = ev[2] - (ROOT + 1);
                 goal.transpose = (int8_t)(v < -24 ? -24 : v > 24 ? 24 : v);

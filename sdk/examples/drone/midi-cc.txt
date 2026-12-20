@@ -97,6 +97,9 @@ Program change   stepped    16 options: program 0-15 morphs to scene 1-16;
 Clock (F8)       -          in synced mode, the clock drives the steps; drone's own
                             tempo returns 0.5 s after the last tick; ignored in free mode
 Start (FA)       -          the next clock tick plays step 1
+Clock source     -          the socket wins: while clock arrives on the socket, clock and
+                            start from USB are ignored; USB clock takes over 0.5 s after
+                            the socket's last tick
 Stop, Continue   -          ignored; when the ticks stop, drone's own tempo takes over
                             after 0.5 s
 

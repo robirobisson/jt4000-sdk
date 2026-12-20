@@ -65,7 +65,9 @@ from the CUTOFF knob's setting to fully open. The factory scenes start with atta
 
 Drone listens on every channel, over USB and on the JT-4000M's MIDI socket. A note sets the
 root (note on only), program change 0 to 15 morphs to scene 1 to 16, clock and start drive
-synced steps, and these CCs set the values the knobs, keys and SELECT set:
+synced steps (while the socket has clock, clock and start from USB are ignored; USB clock
+takes over 0.5 s after the socket's last tick), and these CCs set the values the knobs, keys
+and SELECT set:
 
 | CC | Sets | Range |
 |---|---|---|
