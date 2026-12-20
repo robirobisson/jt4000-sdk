@@ -81,6 +81,7 @@ synced steps, and these CCs set the values the knobs, keys and SELECT set:
 | 108, 109 | SPACE: reverb, echo | full knob range |
 | 111 | Morph time | 0 = fastest, 127 = slowest |
 | 112 | Transpose | 64 = none, 40 to 88 = -24 to +24 semitones |
+| 89 | Asks for a partial's level; changes nothing in the sound | 0 to 15 = partial 1 to 16 (above 15: 16); drone answers on CC 14 to 29 |
 
 CC 74, 71, 72, 70, 85, 86 and 47 are the numbers the stock firmware uses for cutoff,
 resonance, LFO 1 speed and amount, and VCF attack, decay and envelope amount, so a controller
@@ -93,8 +94,11 @@ Drone sends every CC in the table whose value changes on the synth (a knob, a ke
 a scene, a note, program change) back out over USB, on the channel of the last message it
 received (channel 1 until one arrives), so a controller can show the current values. The
 JT-4000M's socket only receives: a controller on the socket gets no feedback. A CC that
-comes in is not sent back. Full level (128) goes out as 127. Drone sends nothing at
-power-on; the first values go out when they change.
+comes in is not sent back. CC 89 is for a controller with one level knob: drone answers it
+at once with the chosen partial's level, on CC 89's own channel, also when that level has
+not changed, and frames that partial's bar on PARTIALS and MOTION until the next CC 89.
+Full level (128) goes out as 127. Drone sends nothing at power-on; the first values go out
+when they change.
 
 ## How the sound is made
 

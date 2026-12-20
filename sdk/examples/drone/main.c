@@ -27,7 +27,9 @@
  *   MIDI (USB and the JT-4000M's socket, any channel): a note sets the root, program change
  *   0..15 morphs to a scene, clock drives synced steps (start: step 1 on the next tick), and
  *   CCs set values: see CC_KNOB and midi_cc() below, and the table in README.md. Every CC
- *   value that changes on drone goes back out over USB, on the channel last received.
+ *   value that changes on drone goes back out over USB, on the channel last received; CC 89
+ *   (0..15) asks for the level of partial 1..16, sent at once on its CC 14..29 on CC 89's
+ *   channel, and frames that partial's bar on PARTIALS and MOTION.
  */
 #include "jt4000.h"
 #include "jt_dsp.h"
@@ -539,6 +541,8 @@ static const uint8_t CC_KNOB[PAGES][2] = {
 #define CC_SYNC 113                         /* 0..63 free, 64..127 synced */
 #define CC_MORPH 111                        /* morph time: 0 = fastest .. 127 = slowest */
 #define CC_TRANSPOSE 112                    /* 64 = none, 40..88 = -24..+24 semitones */
+#define CC_SELECT 89                        /* 0..15 (above: 15): a controller chose partial 1..16;
+                                               drone answers with that partial's level CC */
 
 /* bit 2 * page + knob: a CC set what that knob sets; bits 12 and 13: the pulse's attack
  * and decay. The main loop hands such a knob back to the takeover rule, so a knob that
@@ -596,12 +600,14 @@ static int cc_value(int cc) {
 /* Feedback over USB (the JT-4000M's socket only receives): the main loop sends every CC whose
  * cc_value() differs from fb_said, so a knob, a key, SELECT, a scene or a note on drone shows
  * on a controller. A CC that comes in sets fb_said to what drone made of it, so drone does
- * not echo it. */
+ * not echo it. CC_SELECT is answered at once, on its own channel, also when the level has
+ * not changed; it changes nothing in the sound. */
 static uint8_t fb_said[128];                /* 0xFF: not known, send */
 static uint8_t fb_channel;                  /* 0..15, the channel of the last message received */
+static int8_t midi_partial = -1;            /* the partial CC_SELECT chose last, framed on the bars */
 #define FB_PER_LOOP 16                      /* the rest go in the next loop, 8 ms later */
 
-static void midi_cc(int cc, int v) {
+static void midi_cc(int cc, int v, int channel) {
     int v255 = v * 255 / 127;
     for (int g = 0; g < PAGES; g++)
         for (int i = 0; i < 2; i++)
@@ -631,6 +637,13 @@ static void midi_cc(int cc, int v) {
     }
     int now = cc_value(cc);
     if (now >= 0) fb_said[cc] = (uint8_t)now;
+    if (cc == CC_SELECT) {
+        int p = v < PARTIALS_N ? v : PARTIALS_N - 1;
+        int level_cc = CC_LEVEL + p, l = cc_value(level_cc);
+        jt_midi_send((uint8_t)(0xB0 | channel), (uint8_t)level_cc, (uint8_t)l);
+        fb_said[level_cc] = (uint8_t)l;
+        midi_partial = (int8_t)p;
+    }
 }
 
 /* bit n = the button of page n, bit 6 = SELECT pressed; debounced as in examples/speak */
@@ -832,7 +845,7 @@ int main(void) {
                 int v = ev[2] - (ROOT + 1);
                 goal.transpose = (int8_t)(v < -24 ? -24 : v > 24 ? 24 : v);
             } else if (kind == 0xB) {
-                midi_cc(ev[2], ev[3]);
+                midi_cc(ev[2], ev[3], ev[1] & 0x0F);
             } else if (kind == 0xF && ev[1] == 0xF8) {      /* clock tick */
                 bool was = clock_on(t);
                 clock_seen = t;
@@ -870,9 +883,10 @@ int main(void) {
         }
 
         jt_oled_clear();
+        uint16_t chosen = midi_partial >= 0 ? JT_KEYBOARD_BIT(midi_partial) : 0;   /* by CC_SELECT */
         switch (page) {
-        case PARTIALS: bars(level, 0, stable); wave(amp_goal); break;
-        case MOTION:   bars(amp_goal, goal.breathe, stable); wave(amp_goal); break;
+        case PARTIALS: bars(level, 0, stable | chosen); wave(amp_goal); break;
+        case MOTION:   bars(amp_goal, goal.breathe, stable | chosen); wave(amp_goal); break;
         case FILTER:
             if (pulse_edit) draw_pulse(t);
             else {
