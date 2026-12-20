@@ -89,6 +89,13 @@ MIDI standard leaves undefined. A CC changes the value at once, without a glide.
 takes the value back once it moves by about 90 of 4095, as after a page change. Which
 partials breathe or beat, the steps and the notes are not reachable by CC.
 
+Drone sends every CC in the table whose value changes on the synth (a knob, a key, SELECT,
+a scene, a note, program change) back out over USB, on the channel of the last message it
+received (channel 1 until one arrives), so a controller can show the current values. The
+JT-4000M's socket only receives: a controller on the socket gets no feedback. A CC that
+comes in is not sent back. Full level (128) goes out as 127. Drone sends nothing at
+power-on; the first values go out when they change.
+
 ## How the sound is made
 
 Each partial of each note is its own sine oscillator (64 at most), so partials can be

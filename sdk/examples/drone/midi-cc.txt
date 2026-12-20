@@ -2,7 +2,7 @@ DRONE - MIDI IMPLEMENTATION
 ===========================
 
 Receives on all 16 channels, over USB and on the JT-4000M's MIDI socket (5-pin DIN).
-Drone sends no MIDI.
+Sends CC feedback over USB only (the socket has no output): see FEEDBACK below.
 
 Type:
   unipolar  0 is the minimum, 127 the maximum
@@ -92,6 +92,24 @@ Clock (F8)       -          in synced mode, the clock drives the steps; drone's 
 Start (FA)       -          the next clock tick plays step 1
 Stop, Continue   -          ignored; when the ticks stop, drone's own tempo takes over
                             after 0.5 s
+
+
+FEEDBACK
+--------
+
+Drone sends a CC whenever its value changes on the synth: a knob, a key, a SELECT turn,
+a scene, a note (CC 112) or a program change. It covers every CC in the table above.
+Each message goes out over USB on the channel of the last channel message
+received (note, CC or program change); channel 1 until one arrives.
+
+- A CC that comes in is not sent back, even where drone rounds it (CC 110 under MIDI clock
+  has 16 options; CC 0-8 all mean 1/16).
+- Levels go out as 0-126, and full level (128) as 127.
+- CC 110 goes out in the meaning of the current step mode; switching the mode (CC 113, or
+  FILTER + SELECT) sends CC 110 again in the new meaning.
+- Program change and a scene tap send every value that differs from the scene before, up
+  to 16 messages every 8 ms.
+- Nothing is sent at power-on.
 
 
 Not reachable by MIDI: which partials breathe (MOTION) or beat (WARP), which steps pulse

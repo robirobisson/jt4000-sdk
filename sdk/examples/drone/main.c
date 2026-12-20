@@ -26,7 +26,8 @@
  *
  *   MIDI (USB and the JT-4000M's socket, any channel): a note sets the root, program change
  *   0..15 morphs to a scene, clock drives synced steps (start: step 1 on the next tick), and
- *   CCs set values: see CC_KNOB and midi_cc() below, and the table in README.md.
+ *   CCs set values: see CC_KNOB and midi_cc() below, and the table in README.md. Every CC
+ *   value that changes on drone goes back out over USB, on the channel last received.
  */
 #include "jt4000.h"
 #include "jt_dsp.h"
@@ -544,6 +545,62 @@ static const uint8_t CC_KNOB[PAGES][2] = {
  * already owned its value does not write its own position over the CC's at once. */
 static uint16_t cc_hit;
 
+/* CC values from drone's settings, the reverse of midi_cc(). The two curves below are shared
+ * with midi_cc(), so a value that came in maps back to itself. */
+static float step_ms_cc(int v) { return 2000.0f * jt_exp2((float)v * (-5.6439f / 127.0f)); }  /* log2 50 */
+static float morph_cc(int v) { return 0.5f * jt_exp2((float)v * (-7.9658f / 127.0f)); }       /* log2 250 */
+static int bpm_cc(int v) { return 30 + v * 270 / 127; }
+static int clock_cc(int v) { return 1 + v * 15 / 127; }
+
+static int to7(int v255) { return (v255 * 127 + 127) / 255; }   /* exact inverse of v * 255 / 127 */
+
+/* the CC value whose f(v) is nearest x, for an f that falls as v rises; nearest as a ratio */
+static int nearest_falling(float (*f)(int), float x) {
+    int lo = 0, hi = 127;                                   /* first v with f(v) <= x */
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (f(mid) <= x) hi = mid;
+        else lo = mid + 1;
+    }
+    return lo > 0 && f(lo - 1) * f(lo) < x * x ? lo - 1 : lo;
+}
+/* the CC value whose g(v) is nearest n, for an integer g that rises with v */
+static int nearest_rising(int (*g)(int), int n) {
+    int v = 0;
+    while (v < 127 && g(v) < n) v++;
+    return v > 0 && n - g(v - 1) < g(v) - n ? v - 1 : v;
+}
+
+/* what drone would send for this CC now; -1 for a CC it does not use */
+static int cc_value(int cc) {
+    for (int g = 0; g < PAGES; g++)
+        for (int i = 0; i < 2; i++)
+            if (cc == CC_KNOB[g][i]) return to7(goal.knob[g][i]);
+    if (cc >= CC_LEVEL && cc < CC_LEVEL + PARTIALS_N) {
+        int l = goal.level[cc - CC_LEVEL];
+        return l > 127 ? 127 : l;                           /* full (128) goes out as 127 */
+    }
+    if (cc == CC_ATTACK) return to7(goal.pulse[0]);
+    if (cc == CC_DECAY) return to7(goal.pulse[1]);
+    if (cc == CC_AMOUNT) return to7(goal.pulse[2]);
+    if (cc == CC_STEP)
+        return clock_on(now_ms) ? nearest_rising(clock_cc, clock_16ths)
+             : synced           ? nearest_rising(bpm_cc, bpm)
+                                : nearest_falling(step_ms_cc, step_ms);
+    if (cc == CC_SYNC) return synced ? 127 : 0;
+    if (cc == CC_MORPH) return nearest_falling(morph_cc, morph);
+    if (cc == CC_TRANSPOSE) return 64 + goal.transpose;
+    return -1;
+}
+
+/* Feedback over USB (the JT-4000M's socket only receives): the main loop sends every CC whose
+ * cc_value() differs from fb_said, so a knob, a key, SELECT, a scene or a note on drone shows
+ * on a controller. A CC that comes in sets fb_said to what drone made of it, so drone does
+ * not echo it. */
+static uint8_t fb_said[128];                /* 0xFF: not known, send */
+static uint8_t fb_channel;                  /* 0..15, the channel of the last message received */
+#define FB_PER_LOOP 16                      /* the rest go in the next loop, 8 ms later */
+
 static void midi_cc(int cc, int v) {
     int v255 = v * 255 / 127;
     for (int g = 0; g < PAGES; g++)
@@ -562,16 +619,18 @@ static void midi_cc(int cc, int v) {
     if (cc == CC_DECAY) { goal.pulse[1] = (uint8_t)v255; cc_hit |= 1u << 13; }
     if (cc == CC_AMOUNT) goal.pulse[2] = (uint8_t)v255;
     if (cc == CC_STEP) {                    /* what a SELECT turn on FILTER sets in the current mode */
-        if (clock_on(now_ms)) clock_16ths = 1 + v * 15 / 127;
-        else if (synced) bpm = 30 + v * 270 / 127;
-        else step_ms = 2000.0f * jt_exp2((float)v * (-5.6439f / 127.0f));    /* log2 50 */
+        if (clock_on(now_ms)) clock_16ths = clock_cc(v);
+        else if (synced) bpm = bpm_cc(v);
+        else step_ms = step_ms_cc(v);
     }
     if (cc == CC_SYNC) synced = v >= 64;
-    if (cc == CC_MORPH) morph = 0.5f * jt_exp2((float)v * (-7.9658f / 127.0f));        /* log2 250 */
+    if (cc == CC_MORPH) morph = morph_cc(v);
     if (cc == CC_TRANSPOSE) {
         int t = v - 64;
         goal.transpose = (int8_t)(t < -24 ? -24 : t > 24 ? 24 : t);
     }
+    int now = cc_value(cc);
+    if (now >= 0) fb_said[cc] = (uint8_t)now;
 }
 
 /* bit n = the button of page n, bit 6 = SELECT pressed; debounced as in examples/speak */
@@ -620,6 +679,10 @@ int main(void) {
     anchor[1] = jt_pot(JT_ADC_RESONANCE);
     t_last = audio_blocks * 2;
     jt_leds((uint8_t)(1u << page));
+    for (int cc = 0; cc < 128; cc++) {      /* the start is not sent: only what changes later */
+        int v = cc_value(cc);
+        fb_said[cc] = (uint8_t)(v < 0 ? 0xFF : v);
+    }
 
     for (;;) {
         jt_delay_ms(8);
@@ -764,6 +827,7 @@ int main(void) {
 
         while (jt_midi_get(ev)) {
             int kind = ev[0] & 0x0F;
+            if (kind >= 8 && kind <= 0xE) fb_channel = ev[1] & 0x0F;   /* answer on the sender's channel */
             if (kind == 9 && ev[3]) {
                 int v = ev[2] - (ROOT + 1);
                 goal.transpose = (int8_t)(v < -24 ? -24 : v > 24 ? 24 : v);
@@ -796,6 +860,14 @@ int main(void) {
             info_at = t;                                    /* show that drone's own tempo is back */
         now_ms = t;
         control(dt);
+
+        for (int cc = 0, n = 0; cc < 128 && n < FB_PER_LOOP; cc++) {
+            int v = cc_value(cc);
+            if (v < 0 || v == fb_said[cc]) continue;
+            jt_midi_send((uint8_t)(0xB0 | fb_channel), (uint8_t)cc, (uint8_t)v);
+            fb_said[cc] = (uint8_t)v;
+            n++;
+        }
 
         jt_oled_clear();
         switch (page) {
