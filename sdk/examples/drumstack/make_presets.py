@@ -18,6 +18,7 @@ or velocity target on another voice is dropped: a preset is loaded into one voic
 """
 
 import argparse
+import math
 import pathlib
 import re
 
@@ -44,6 +45,21 @@ KITS = [
 
 FX_BUS = 6  # PAR_AUDIO_OUT value "FX" (outputNames in Core/Inc/menu/MenuText.h)
 TRANSIENTS = 12  # NUM_TRANSIENTS, Core/Inc/Soundengine/DSPAudio/transientTables.h
+LXR_FS = 44140.0  # REAL_FS, the LXR's sample rate
+
+
+def decim(v):
+    """The LXR's decimation (127 off; MidiParser: valueShaperF2F(v / 127, -0.7) of 44.14
+    kHz) as drumstack's DECIM (0 off; 1..127: 16 kHz down to 62.5 Hz in equal ratios), at
+    the nearest rate. The LXR's 0, which holds the voice silent, becomes 127."""
+    k = 2 * -0.7 / (1.0001 + 0.7)
+    x = v / 127
+    hz = (1 + k) * x / (1 + k * abs(x)) * LXR_FS
+    if hz <= 0:
+        return 127
+    if hz >= (16000 * 32000) ** 0.5:  # nearer full rate than 16 kHz
+        return 0
+    return max(1, min(127, round(1 + 126 * math.log2(16000 / hz) / 8)))
 
 
 def enum_index(lxr):
@@ -196,6 +212,8 @@ def main():
             v = para[idx[par]]
             if p == "P_TWAVE" and v >= TRANSIENTS + 2:
                 v = 0  # transient_setWaveform: beyond the list, snap
+            if p == "P_DECIM":
+                v = decim(v)
             table[d][k][fields[d].index(p)] = v
 
         def target(i, what, d, name=name):

@@ -25,9 +25,12 @@
  *   the LXR (500 times a second here, 690 there). A modulated setting goes through the same
  *   code as a knob, but only when its 0..127 value changes. A setting with fewer steps
  *   (waves, filter types) is modulated around its value as a fraction of its own range;
- *   the LXR divides it by 127 instead, which leaves it near its lowest value. Pan,
- *   decimation, the FX bus and the velocity settings are not targets: they are not ported.
- * - Not ported: velocity modulation targets, sample-rate decimation, pan, the FX bus.
+ *   the LXR divides it by 127 instead, which leaves it near its lowest value. Pan, the FX
+ *   bus and the velocity settings are not targets: they are not ported.
+ * - Decimation (mixer.c, mixer_decimateBlock) runs per voice after the voice, as on the
+ *   LXR, on a different scale: 0 off, 1..127 from 16 kHz down to 62.5 Hz in equal ratios
+ *   (apply, P_DECIM). The LXR's global decimation is not ported.
+ * - Not ported: velocity modulation targets, pan, the FX bus.
  * - double became float (the Cortex-M4 FPU is single precision). */
 #include "lxr.h"
 #include "jt4000.h"
@@ -346,6 +349,7 @@ typedef struct {
     svf_t filter;
     float snap, pitch_amt, fm_amt, g1, g2, mix, pwm, vol, vol_smooth, velo;
     float shape, shape_smooth, eg_now, eg_last, decay_closed, decay_open;
+    float decim_inc, decim_cnt, decim_hold;     /* mixer_decimateBlock */
     uint8_t ftype, mix_mode, velo_on;
 } voice_t;
 
@@ -527,14 +531,38 @@ static void metal_block(voice_t *v, float *out, int n, float gain) {
     for (int i = 0; i < n; i++) out[i] += buf[i];
 }
 
+/* mixer_decimateBlock: a sample and hold after the voice, before the mix. A step of 1 or
+ * more takes every sample. DECIM 1 leaves DECIM_TOP Hz. */
+#define DECIM_TOP 16000.0f
+static void decimate(voice_t *v, float *buf, int n) {
+    if (v->decim_inc >= 1.0f) {
+        v->decim_cnt = 0.0f;
+        v->decim_hold = buf[n - 1];
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        v->decim_cnt += v->decim_inc;
+        if (v->decim_cnt >= 1.0f) {
+            v->decim_cnt -= 1.0f;
+            v->decim_hold = buf[i];
+        }
+        buf[i] = v->decim_hold;
+    }
+}
+
 void lxr_render(float *out, int n) {
+    float buf[BLOCK];
     for (int i = 0; i < n; i += BLOCK) {
         int m = n - i < BLOCK ? n - i : BLOCK;
         lfo_block();
-        for (int d = LXR_DRUM1; d <= LXR_DRUM3; d++) drum_block(&vc[d], out + i, m);
-        snare_block(&vc[LXR_SNARE], out + i, m);
-        metal_block(&vc[LXR_CYMBAL], out + i, m, 1.0f);
-        metal_block(&vc[LXR_HAT], out + i, m, 0.5f);
+        for (int d = 0; d < LXR_VOICES; d++) {
+            for (int k = 0; k < m; k++) buf[k] = 0.0f;
+            if (d <= LXR_DRUM3) drum_block(&vc[d], buf, m);
+            else if (d == LXR_SNARE) snare_block(&vc[d], buf, m);
+            else metal_block(&vc[d], buf, m, d == LXR_HAT ? 0.5f : 1.0f);
+            decimate(&vc[d], buf, m);
+            for (int k = 0; k < m; k++) out[i + k] += buf[k];
+        }
     }
 }
 
@@ -574,6 +602,8 @@ const char *const LXR_PARAM_NAME[LXR_PARAMS] = {
     [P_TWAVE] = "TYPE", [P_TVOL] = "LEVEL", [P_TFREQ] = "TUNE", [P_VELO] = "VELO",
     [P_LWAVE] = "WAVE", [P_LAMNT] = "AMNT", [P_LRATE] = "RATE", [P_LSYNC] = "SYNC",
     [P_LVOICE] = "VOICE", [P_LDEST] = "DEST", [P_LRTRIG] = "RTRIG", [P_LPHASE] = "PHASE",
+    [P_MCUT] = "CUT", [P_MRESO] = "RESO", [P_DECIM] = "DECIM", [P_VAMT] = "VAMT",
+    [P_VDEST] = "VDEST", [P_FXSEND] = "FXSND",
 };
 
 /* The same settings as an LFO's target: names that tell apart the ones that share a label
@@ -658,6 +688,26 @@ const char *lxr_value_text(int voice, int p, char *buf) {
     case P_LRTRIG: return v ? VOICE[v - 1] : "OFF";
     case P_LDEST: return lfo[voice].dest < 0 ? "OFF" : DEST_NAME[lfo[voice].dest];
     case P_LRATE: return lfo[voice].sync ? "SYNC" : hz_text(lfo[voice].freq, buf);
+    case P_DECIM: {                         /* the sample rate it leaves, or OFF */
+        float hz = vc[voice].decim_inc * LXR_SR;
+        if (vc[voice].decim_inc >= 1.0f) return "OFF";
+        if (hz < 9950.0f) {
+            char *p = hz < 999.5f ? put_int(buf, (int)(hz + 0.5f)) : buf;
+            if (hz >= 999.5f) {
+                int t = (int)(hz / 100.0f + 0.5f);
+                p = put_int(buf, t / 10);
+                *p++ = '.';
+                *p++ = (char)('0' + t % 10);
+                *p++ = 'K';
+            }
+            *p = 0;
+            return buf;
+        }
+        char *p = put_int(buf, (int)(hz / 1000.0f + 0.5f));
+        *p++ = 'K';
+        *p = 0;
+        return buf;
+    }
     default: *put_int(buf, v) = 0; return buf;
     }
 }
@@ -672,7 +722,7 @@ const char *lxr_value_text(int voice, int p, char *buf) {
     {LXR_CAT_LFO, "DEST", P_LVOICE, P_LDEST}, {LXR_CAT_LFO, "RTRIG", P_LRTRIG, P_LPHASE}
 #define FILTER LFO_PAGES, {LXR_CAT_FILTER, "FILT", P_FFREQ, P_RESO}, {LXR_CAT_FILTER, "FILT", P_FTYPE, P_FDRIVE}
 #define REST {LXR_CAT_ARP, "CLICK", P_TWAVE, P_TFREQ}, {LXR_CAT_ARP, "CLICK", P_TVOL, -1}, \
-    {LXR_CAT_SETTINGS, "LEVEL", P_VOL, P_VELO}, {LXR_CAT_SETTINGS, "FX", P_DIST, -1}, {0, 0, -1, -1}
+    {LXR_CAT_SETTINGS, "LEVEL", P_VOL, P_VELO}, {LXR_CAT_SETTINGS, "FX", P_DIST, P_DECIM}, {0, 0, -1, -1}
 /* AMP: two pages of the amp envelope, then (drums, snare) two of the pitch envelope. On
  * every page the knobs keep their jobs: cutoff the attack or amount, resonance the decay;
  * the second page's cutoff the slope. */
@@ -845,6 +895,12 @@ static void apply(int voice, int p, int val) {
     case P_FTYPE: v->ftype = (uint8_t)(val + 1); break;
     case P_FDRIVE: v->filter.drive = 0.4f + f * f * 6.0f; break;  /* SVF_setDrive */
     case P_DIST: v->shape = 2.0f * (f - 0.0078125f) / (1.0f - (f - 0.0078125f)); break;
+    /* Not the LXR's curve (127 off, most of the range above 10 kHz, where it is hardly
+     * heard): 0 off, then 16 kHz down to 62.5 Hz in equal ratios, 8 octaves in 126 steps
+     * of 4.5 % each. make_presets.py converts the kits' values, keeping their Hz. */
+    case P_DECIM:
+        v->decim_inc = val ? DECIM_TOP * jt_exp2(-8.0f * (float)(val - 1) / 126.0f) / LXR_SR : 1.0f;
+        break;
     case P_VOL: v->vol = f; break;
     case P_TWAVE: v->trans.wave = (uint8_t)val; break;
     case P_TVOL: v->trans.volume = f; break;
@@ -905,7 +961,7 @@ void lxr_init(void) {
             {P_PSLOPE, 64}, {P_FMFREQ, 0}, {P_MODF1, 0}, {P_MODF2, 0}, {P_TWAVE, 0}, {P_TVOL, 0},
             {P_TFREQ, 0}, {P_VELO, 1}, {P_FINE, 63}, {P_DECAY_OPEN, 40}, {P_NOISEF, 127},
             {P_LWAVE, LFO_SINE}, {P_LAMNT, 0}, {P_LRATE, 0}, {P_LSYNC, 0}, {P_LRTRIG, 0},
-            {P_LPHASE, 0}};
+            {P_LPHASE, 0}, {P_DECIM, 0}};
         for (unsigned i = 0; i < sizeof BASE / sizeof BASE[0]; i++) lxr_set(d, BASE[i].p, BASE[i].v);
         v->shape_smooth = v->shape;
     }

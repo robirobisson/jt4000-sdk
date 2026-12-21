@@ -60,7 +60,7 @@ are kept when you leave, so the next voice opens on the same kind of page.
 | **FILTER** | FILT: CUT, RESO · FILT: TYPE, DRIVE | the same | the same |
 | **AMP** | AMP: ATTCK, DECAY · AMP: SLOPE · PITCH: AMNT, DECAY · PITCH: SLOPE | AMP · AMP: SLOPE, REPT · PITCH · PITCH | AMP · AMP: SLOPE, REPT (hat: SLOPE, OPEN) |
 | **ARP** | CLICK: TYPE, TUNE · CLICK: LEVEL | the same | the same |
-| **SETTINGS** | LEVEL: VOL, VELO · FX: DIST | the same | the same |
+| **SETTINGS** | LEVEL: VOL, VELO · FX: DIST, DECIM | the same | the same |
 
 On the AMP pages the knobs keep their jobs: the cutoff knob sets the attack (AMP) or the
 amount (PITCH) on the first page and the slope on the second; the resonance knob sets the
@@ -72,6 +72,21 @@ pitch envelope amount. MODE: FM or MIX of the two oscillators. M1, M2: the cymba
 hat's two modulating oscillators. REPT: repeats (snare roll, cymbal). OPEN: the open hat's
 decay. CLICK TYPE, TUNE, LEVEL: the transient sample, its pitch, its level. VELO: whether
 the step level sets the voice's level.
+
+### Decimation
+
+**DECIM** (SETTINGS, FX page) lowers the sample rate of one voice: a sample and hold after
+the voice, before the mix, as the LXR's mixer does it. The display shows the rate the voice
+is left with. 0 is OFF; 1 to 127 run from 16 kHz down to 62.5 Hz, one octave every 16 steps:
+11 ≈ 10 kHz, 21 ≈ 6.6 kHz, 48 ≈ 2 kHz, 64 = 1 kHz, 96 ≈ 245 Hz. Each step lowers the rate by
+4.5 %, so the effect grows evenly as the knob turns clockwise.
+
+The LXR's curve runs the other way (127 off) and spends most of its range above 10 kHz,
+where the effect is hardly heard; above 115 its rate is beyond 32 kHz. Its 0 holds the last
+sample and silences the voice; drumstack has no such value. `make_presets.py` converts the
+kits' values to the nearest rate on drumstack's scale: in the 16 kits only Loadin's snare
+decimates audibly (DECIM 12, about 9.9 kHz); the others were above 22 kHz and become OFF.
+DECIM is also an LFO target. The LXR's decimation of the whole mix is not ported.
 
 ### LFOs
 
@@ -139,13 +154,12 @@ Preset n of every voice is that voice's sound in one LXR-02 factory kit:
 | 16 | 8-bit | saw, square and PWM |
 
 The kits were chosen from their settings, not by ear: none uses the LXR's sample
-oscillator, and each loses little without the LXR's master FX and decimation. 11 of the
+oscillator, and each loses little without the LXR's master FX. 11 of the
 16 use the master FX on the LXR, so they sound drier here.
 
-A preset holds every setting drumstack has for its voice, and four it keeps without playing
-them yet: **DECIM** (the LXR's per-voice decimation), **VAMT** and **VDEST** (the velocity
-target: how far the step's level moves one setting of the voice), and **FXSND** (whether the
-voice goes to the LXR's FX bus). A kit's LFO or velocity target on another voice, or on a
+A preset holds every setting drumstack has for its voice, and three it keeps without
+playing them yet: **VAMT** and **VDEST** (the velocity target: how far the step's level
+moves one setting of the voice), and **FXSND** (whether the voice goes to the LXR's FX bus). A kit's LFO or velocity target on another voice, or on a
 setting drumstack lacks (pan), is dropped, since a preset is loaded into one voice alone:
 17 LFO targets in these 16 kits (`make_presets.py` lists them). A click wave beyond the
 LXR's 14 becomes SNP, as the LXR does (`transient_setWaveform`).
