@@ -20,7 +20,13 @@
  *   were brighter, and lost 5 to 9 dB at the cymbal's pitches (README). -DLXR_JT_OSC
  *   builds that version again. Phase stays a 32-bit count, as on the LXR.
  * - The 12 transient samples are resampled from 44.14 kHz to 32 kHz (transients.h).
- * - Not ported: LFOs, velocity modulation targets, sample-rate decimation, pan, the FX bus.
+ * - LFOs (lfo.c, modulationNode.c): one per voice, stepping once per 64-sample block as on
+ *   the LXR (500 times a second here, 690 there). A modulated setting goes through the same
+ *   code as a knob, but only when its 0..127 value changes. A setting with fewer steps
+ *   (waves, filter types) is modulated around its value as a fraction of its own range;
+ *   the LXR divides it by 127 instead, which leaves it near its lowest value. Pan,
+ *   decimation, the FX bus and the velocity settings are not targets: they are not ported.
+ * - Not ported: velocity modulation targets, sample-rate decimation, pan, the FX bus.
  * - double became float (the Cortex-M4 FPU is single precision). */
 #include "lxr.h"
 #include "jt4000.h"
@@ -339,6 +345,73 @@ typedef struct {
 static voice_t vc[LXR_VOICES];
 static uint8_t kit[LXR_VOICES][LXR_PARAMS];
 
+/* ---------------------------------------------------------------- LFOs */
+/* lfo.c and modulationNode.c: one LFO per voice. Its value moves one setting of any voice
+ * up and down around the value set for it, by up to the whole range. */
+typedef struct {
+    uint32_t phase, inc, offset;
+    float freq, amount, rnd;
+    uint8_t wave, sync, retrigger, voice;   /* retrigger: a voice + 1, 0: none */
+    int8_t dest;                            /* the setting moved, -1: none */
+    int16_t last;                           /* the value last applied, -1: apply again */
+} lfo_t;
+
+enum { LFO_SINE, LFO_TRI, LFO_SAW_UP, LFO_SAW_DOWN, LFO_REC, LFO_NOISE, LFO_EXP_UP, LFO_EXP_DOWN, LFO_WAVES };
+#define LFO_SR (LXR_SR / (float)BLOCK)  /* the LXR: REAL_FS / OUTPUT_DMA_SIZE */
+#define LFO_MAX_F 200.0f
+
+static lfo_t lfo[LXR_VOICES];
+static float tempo = 126.0f;
+static uint32_t rng = 2463534242u;
+
+static float random01(void) {           /* xorshift32; the LXR reads the chip's RNG */
+    rng ^= rng << 13;
+    rng ^= rng >> 17;
+    rng ^= rng << 5;
+    return (float)rng / PHASE_ONE;
+}
+
+static void lfo_inc(lfo_t *l) {         /* lfo_calcPhaseInc */
+    /* sync: 4/1 2/1 1/1 1/2 1/3 1/4 1/6 1/8 1/12 1/16 1/32 of a bar */
+    static const float SCALE[12] = {0, 0.25f, 0.5f, 1, 2, 3, 4, 6, 8, 12, 16, 32};
+    float hz = l->sync ? tempo / 60.0f / 4.0f * SCALE[l->sync] : l->freq;
+    l->inc = (uint32_t)(hz / LFO_SR * PHASE_ONE);
+}
+
+static float lfo_value(lfo_t *l) {      /* lfo_calc: 0..1 */
+    uint32_t old = l->phase;
+    l->phase += l->inc;
+    float x = (float)l->phase / PHASE_ONE;
+    switch (l->wave) {
+    case LFO_SINE: return (jt_sin(x) + 1.0f) * 0.5f;
+    case LFO_TRI: { float t = x * 2.0f - 1.0f; return 1.0f - (t < 0 ? -t : t); }
+    case LFO_SAW_UP: return x;
+    case LFO_SAW_DOWN: return 1.0f - x;
+    case LFO_REC: return l->phase > 0x7FFFFFFFu ? 1.0f : 0.0f;
+    case LFO_NOISE: if (old > l->phase) l->rnd = random01(); return l->rnd;
+    case LFO_EXP_UP: return x * x * x;
+    case LFO_EXP_DOWN: { float y = 1.0f - x; return y * y * y; }
+    default: return 0.0f;
+    }
+}
+
+static void apply(int voice, int p, int val);
+
+/* modNode_updateValue: once per block, for each LFO with a target */
+static void lfo_block(void) {
+    for (int d = 0; d < LXR_VOICES; d++) {
+        lfo_t *l = &lfo[d];
+        float val = lfo_value(l);
+        if (l->dest < 0) continue;
+        int t = l->voice, p = l->dest, mx = lxr_param_max(t, p);
+        float x = (float)kit[t][p] / (float)mx + l->amount * (val * 2.0f - 1.0f);
+        x = x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
+        int q = mx == 127 ? (int)(x * 127.0f) : (int)(x * (float)(mx + 1));
+        if (q > mx) q = mx;
+        if (q != l->last) { l->last = (int16_t)q; apply(t, p, q); }
+    }
+}
+
 static void dist_block(voice_t *v, float *buf, int n, int smooth) {   /* distortion.c */
     for (int i = 0; i < n; i++) {
         float k = v->shape;
@@ -429,6 +502,7 @@ static void metal_block(voice_t *v, float *out, int n, float gain) {
 void lxr_render(float *out, int n) {
     for (int i = 0; i < n; i += BLOCK) {
         int m = n - i < BLOCK ? n - i : BLOCK;
+        lfo_block();
         for (int d = LXR_DRUM1; d <= LXR_DRUM3; d++) drum_block(&vc[d], out + i, m);
         snare_block(&vc[LXR_SNARE], out + i, m);
         metal_block(&vc[LXR_CYMBAL], out + i, m, 1.0f);
@@ -454,6 +528,8 @@ void lxr_trigger(int voice, int velocity, int open) {
     v->velo = (float)velocity / 127.0f;
     v->trans.pos = 0.0f;
     v->snap = 1.0f;
+    for (int d = 0; d < LXR_VOICES; d++)                /* lfo_retrigger */
+        if (lfo[d].retrigger == voice + 1) lfo[d].phase = lfo[d].offset;
 }
 
 /* ---------------------------------------------------------------- settings */
@@ -468,31 +544,91 @@ const char *const LXR_PARAM_NAME[LXR_PARAMS] = {
     [P_REPEAT] = "REPT", [P_FFREQ] = "CUT", [P_RESO] = "RESO", [P_FTYPE] = "TYPE",
     [P_FDRIVE] = "DRIVE", [P_DIST] = "DIST", [P_VOL] = "VOL",
     [P_TWAVE] = "TYPE", [P_TVOL] = "LEVEL", [P_TFREQ] = "TUNE", [P_VELO] = "VELO",
+    [P_LWAVE] = "WAVE", [P_LAMNT] = "AMNT", [P_LRATE] = "RATE", [P_LSYNC] = "SYNC",
+    [P_LVOICE] = "VOICE", [P_LDEST] = "DEST", [P_LRTRIG] = "RTRIG", [P_LPHASE] = "PHASE",
 };
 
-uint8_t lxr_param_max(int p) {
+/* The same settings as an LFO's target: names that tell apart the ones that share a label
+ * on their own pages (the amp's and the pitch envelope's DECAY, the filter's and the
+ * click's TYPE). */
+static const char *const DEST_NAME[LXR_PARAMS] = {
+    [P_COARSE] = "PITCH", [P_FINE] = "FINE", [P_WAVE] = "WAVE", [P_WAVE2] = "WAVE2",
+    [P_WAVE3] = "WAVE3", [P_FMAMT] = "FMAMT", [P_FMFREQ] = "FMPIT", [P_MIXMOD] = "MODE",
+    [P_MODF1] = "M1TUN", [P_MODF2] = "M2TUN", [P_MODG1] = "M1AMT", [P_MODG2] = "M2AMT",
+    [P_NOISEF] = "NOISE", [P_MIX] = "MIX", [P_PWM] = "PWM",
+    [P_PDECAY] = "PDEC", [P_PAMT] = "PAMT", [P_PSLOPE] = "PSLOP",
+    [P_ATTACK] = "ATTCK", [P_DECAY] = "DECAY", [P_DECAY_OPEN] = "OPEN", [P_VSLOPE] = "SLOPE",
+    [P_REPEAT] = "REPT", [P_FFREQ] = "CUT", [P_RESO] = "RESO", [P_FTYPE] = "FTYPE",
+    [P_FDRIVE] = "DRIVE", [P_DIST] = "DIST", [P_VOL] = "VOL",
+    [P_TWAVE] = "CLICK", [P_TVOL] = "CLVL", [P_TFREQ] = "CTUNE", [P_VELO] = "VELO",
+    [P_LWAVE] = "LWAVE", [P_LAMNT] = "LAMNT", [P_LRATE] = "LRATE", [P_LSYNC] = "LSYNC",
+    [P_LRTRIG] = "LRTRG", [P_LPHASE] = "LPHAS",
+};
+
+static int dest_list(int voice, int8_t *out);
+
+uint8_t lxr_param_max(int voice, int p) {
     switch (p) {
     case P_WAVE: case P_WAVE2: case P_WAVE3: return WAVES - 1;
     case P_FTYPE: return F_OFF - 1;     /* shown 0..7: LP HP BP UBP NCH PEK LP2 OFF */
     case P_TWAVE: return TR_COUNT + 1;
     case P_MIXMOD: case P_VELO: return 1;
+    case P_LWAVE: return LFO_WAVES - 1;
+    case P_LSYNC: return 11;
+    case P_LVOICE: return LXR_VOICES - 1;
+    case P_LRTRIG: return LXR_VOICES;
+    case P_LDEST: { int8_t list[48]; return (uint8_t)(dest_list(lfo[voice].voice, list) - 1); }
     default: return 127;
     }
 }
 
-const char *lxr_value_name(int p, int v) {
+static char *put_int(char *p, int v) {
+    char tmp[12];
+    int n = 0;
+    do { tmp[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+    while (n) *p++ = tmp[--n];
+    return p;
+}
+
+/* An LFO rate in Hz in at most 5 characters: 200, 25.6, 3.36, 0.44, 0.044, .0075 */
+static const char *hz_text(float hz, char *buf) {
+    int dec = hz >= 99.95f ? 0 : hz >= 9.995f ? 1 : hz >= 0.0995f ? 2 : hz >= 0.00995f ? 3 : 4;
+    int scale = dec == 0 ? 1 : dec == 1 ? 10 : dec == 2 ? 100 : dec == 3 ? 1000 : 10000;
+    int n = (int)(hz * (float)scale + 0.5f);
+    char *p = buf;
+    if (dec < 4) p = put_int(p, n / scale);
+    if (dec) {
+        *p++ = '.';
+        for (int s = scale / 10; s; s /= 10) *p++ = (char)('0' + n / s % 10);
+    }
+    *p = 0;
+    return buf;
+}
+
+const char *lxr_value_text(int voice, int p, char *buf) {
     static const char *const WAVE[WAVES] = {"SIN", "TRI", "SAW", "REC", "NOI", "PWM"};
     static const char *const FILT[8] = {"LP", "HP", "BP", "UBP", "NCH", "PEK", "LP2", "OFF"};
     static const char *const TRANS[TR_COUNT + 2] = {"SNP", "OFS", "CLK", "CK2", "TIK", "KIK", "RIM",
                                                     "DRP", "HAT", "CLP", "KK2", "SNR", "TOM", "SP2"};
-    if (v < 0 || v > lxr_param_max(p)) return 0;
+    static const char *const LWAVE[LFO_WAVES] = {"SIN", "TRI", "SAWUP", "SAWDN", "RECT", "RAND",
+                                                 "EXPUP", "EXPDN"};
+    static const char *const SYNC[12] = {"OFF", "4/1", "2/1", "1/1", "1/2", "1/3", "1/4", "1/6",
+                                         "1/8", "1/12", "1/16", "1/32"};
+    static const char *const VOICE[LXR_VOICES] = {"DRUM1", "DRUM2", "DRUM3", "SNARE", "CYMBL", "HIHAT"};
+    int v = kit[voice][p];
     switch (p) {
     case P_WAVE: case P_WAVE2: case P_WAVE3: return WAVE[v];
     case P_FTYPE: return FILT[v];
     case P_TWAVE: return TRANS[v];
     case P_MIXMOD: return v ? "MIX" : "FM";
     case P_VELO: return v ? "ON" : "OFF";
-    default: return 0;
+    case P_LWAVE: return LWAVE[v];
+    case P_LSYNC: return SYNC[v];
+    case P_LVOICE: return VOICE[v];
+    case P_LRTRIG: return v ? VOICE[v - 1] : "OFF";
+    case P_LDEST: return lfo[voice].dest < 0 ? "OFF" : DEST_NAME[lfo[voice].dest];
+    case P_LRATE: return lfo[voice].sync ? "SYNC" : hz_text(lfo[voice].freq, buf);
+    default: *put_int(buf, v) = 0; return buf;
     }
 }
 
@@ -502,7 +638,9 @@ const char *lxr_value_name(int p, int v) {
 #define TUNE_OSC {LXR_CAT_OSC, "TUNE", P_COARSE, P_FINE}, {LXR_CAT_OSC, "OSC", P_WAVE, P_PWM}
 #define FM_3 {LXR_CAT_OSC, "FM", P_WAVE2, P_WAVE3}, {LXR_CAT_OSC, "FM", P_MODF1, P_MODF2}, \
     {LXR_CAT_OSC, "FM", P_MODG1, P_MODG2}
-#define FILTER {LXR_CAT_FILTER, "FILT", P_FFREQ, P_RESO}, {LXR_CAT_FILTER, "FILT", P_FTYPE, P_FDRIVE}
+#define LFO_PAGES {LXR_CAT_LFO, "LFO", P_LWAVE, P_LAMNT}, {LXR_CAT_LFO, "RATE", P_LRATE, P_LSYNC}, \
+    {LXR_CAT_LFO, "DEST", P_LVOICE, P_LDEST}, {LXR_CAT_LFO, "RTRIG", P_LRTRIG, P_LPHASE}
+#define FILTER LFO_PAGES, {LXR_CAT_FILTER, "FILT", P_FFREQ, P_RESO}, {LXR_CAT_FILTER, "FILT", P_FTYPE, P_FDRIVE}
 #define REST {LXR_CAT_ARP, "CLICK", P_TWAVE, P_TFREQ}, {LXR_CAT_ARP, "CLICK", P_TVOL, -1}, \
     {LXR_CAT_SETTINGS, "LEVEL", P_VOL, P_VELO}, {LXR_CAT_SETTINGS, "FX", P_DIST, -1}, {0, 0, -1, -1}
 /* AMP: two pages of the amp envelope, then (drums, snare) two of the pitch envelope. On
@@ -529,6 +667,37 @@ int lxr_page_count(int voice, int cat) {
     return n;
 }
 
+/* The settings an LFO can move on a voice, in the order of the buttons and pages, after
+ * OFF (-1). Not the LFO's own voice and target, as on the LXR (Cc2Text.c, modTargets). */
+static int dest_list(int voice, int8_t *out) {
+    int n = 0;
+    out[n++] = -1;
+    for (int c = 0; c < LXR_CATS; c++)
+        for (const lxr_page_t *pg = PAGES[voice]; pg->name; pg++)
+            if (pg->cat == c)
+                for (int i = 0; i < 2; i++) {
+                    int q = i ? pg->b : pg->a;
+                    if (q >= 0 && q != P_LVOICE && q != P_LDEST) out[n++] = (int8_t)q;
+                }
+    return n;
+}
+
+/* Point a voice's LFO at another setting: the one it leaves goes back to its own value */
+static void lfo_target(int voice, int target, int dest) {
+    lfo_t *l = &lfo[voice];
+    if (l->dest >= 0) apply(l->voice, l->dest, kit[l->voice][l->dest]);
+    l->voice = (uint8_t)target;
+    l->dest = (int8_t)dest;
+    l->last = -1;
+    int8_t list[48];
+    int n = dest_list(target, list), k = 0;
+    for (int i = 1; i < n; i++)
+        if (list[i] == dest) k = i;
+    if (!k) l->dest = -1;                   /* the new voice does not have that setting */
+    kit[voice][P_LVOICE] = (uint8_t)target;
+    kit[voice][P_LDEST] = (uint8_t)k;
+}
+
 const lxr_page_t *lxr_page(int voice, int cat, int k) {
     for (const lxr_page_t *p = PAGES[voice]; p->name; p++)
         if (p->cat == cat && k-- == 0) return p;
@@ -540,11 +709,33 @@ uint8_t lxr_get(int voice, int p) { return kit[voice][p]; }
 /* midiParser_ccHandler, for the settings each voice has. Runs in the main loop; each
  * field is one word, so the audio interrupt sees either the old or the new value. */
 void lxr_set(int voice, int p, int val) {
-    voice_t *v = &vc[voice];
-    int mx = lxr_param_max(p);
+    int mx = lxr_param_max(voice, p);
     if (val < 0) val = 0;
     if (val > mx) val = mx;
+    if (p == P_LVOICE) { lfo_target(voice, val, lfo[voice].dest); return; }
+    if (p == P_LDEST) {
+        int8_t list[48];
+        dest_list(lfo[voice].voice, list);
+        lfo_target(voice, lfo[voice].voice, list[val]);
+        return;
+    }
     kit[voice][p] = (uint8_t)val;
+    apply(voice, p, val);
+    for (int d = 0; d < LXR_VOICES; d++)        /* a modulated setting: modulate the new value */
+        if (lfo[d].dest == p && lfo[d].voice == voice) lfo[d].last = -1;
+}
+
+void lxr_tempo(float bpm) {
+    tempo = bpm;
+    for (int d = 0; d < LXR_VOICES; d++) lfo_inc(&lfo[d]);
+}
+
+void lxr_seed(uint32_t seed) { rng = seed ? seed : 2463534242u; }
+
+/* midiParser_ccHandler: a setting's value into the voice, from a knob or an LFO */
+static void apply(int voice, int p, int val) {
+    voice_t *v = &vc[voice];
+    lfo_t *l = &lfo[voice];
     float f = (float)val / 127.0f;
     switch (p) {
     case P_COARSE: v->osc.coarse = (uint8_t)val; osc_note(&v->osc); break;
@@ -582,6 +773,16 @@ void lxr_set(int voice, int p, int val) {
     case P_TVOL: v->trans.volume = f; break;
     case P_TFREQ: v->trans.pitch = 1.0f + ((float)val / 33.9f - 0.75f); break;
     case P_VELO: v->velo_on = (uint8_t)val; break;
+    case P_LWAVE: l->wave = (uint8_t)val; break;
+    case P_LAMNT: l->amount = f; break;
+    case P_LRATE:                                           /* lfo_setFreq */
+        f = 0.0078125f + f * (1.0f - 0.0078125f);
+        l->freq = f * f * f * LFO_MAX_F;
+        lfo_inc(l);
+        break;
+    case P_LSYNC: l->sync = (uint8_t)val; lfo_inc(l); break;
+    case P_LRTRIG: l->retrigger = (uint8_t)val; break;
+    case P_LPHASE: l->offset = (uint32_t)val * 33818640u; break;   /* 127: 0xFFFFFFF0 */
     default: break;
     }
 }
@@ -605,6 +806,12 @@ static const struct { uint8_t voice, p, v; } INIT_KIT[] = {
 };
 
 void lxr_init(void) {
+    for (int d = 0; d < LXR_VOICES; d++) {          /* lfo_init: no target */
+        lfo[d].dest = -1;
+        lfo[d].last = -1;
+        lfo[d].voice = (uint8_t)d;
+        kit[d][P_LVOICE] = (uint8_t)d;              /* the LXR's init kit says drum 1 for all */
+    }
     for (int d = 0; d < LXR_VOICES; d++) {
         voice_t *v = &vc[d];
         v->osc.pitch_mod = v->mod.pitch_mod = v->mod2.pitch_mod = 1.0f;
@@ -619,7 +826,9 @@ void lxr_init(void) {
             {P_WAVE, SINE}, {P_WAVE2, SINE}, {P_WAVE3, SINE}, {P_FFREQ, 127}, {P_RESO, 0},
             {P_FTYPE, 0}, {P_FDRIVE, 0}, {P_DIST, 63}, {P_VOL, 127}, {P_ATTACK, 0}, {P_VSLOPE, 64},
             {P_PSLOPE, 64}, {P_FMFREQ, 0}, {P_MODF1, 0}, {P_MODF2, 0}, {P_TWAVE, 0}, {P_TVOL, 0},
-            {P_TFREQ, 0}, {P_VELO, 1}, {P_FINE, 63}, {P_DECAY_OPEN, 40}, {P_NOISEF, 127}};
+            {P_TFREQ, 0}, {P_VELO, 1}, {P_FINE, 63}, {P_DECAY_OPEN, 40}, {P_NOISEF, 127},
+            {P_LWAVE, LFO_SINE}, {P_LAMNT, 0}, {P_LRATE, 0}, {P_LSYNC, 0}, {P_LRTRIG, 0},
+            {P_LPHASE, 0}};
         for (unsigned i = 0; i < sizeof BASE / sizeof BASE[0]; i++) lxr_set(d, BASE[i].p, BASE[i].v);
         v->shape_smooth = v->shape;
     }

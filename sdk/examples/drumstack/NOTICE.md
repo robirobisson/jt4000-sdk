@@ -16,8 +16,9 @@ The list of changes is in the comment at the top of `lxr.c`. In short: the voice
 32 kHz in float, the sine oscillator is the SDK's `jt_osc` instead of the LXR's sine
 table, only the saw, square and triangle tables the LXR reads (4 to 10 of 11) are kept,
 the transient samples are resampled from 44.14 kHz to
-32 kHz by `make_transients.py`, and the LFO, sample oscillator, decimation, pan and
-modulation-target parameters are left out.
+32 kHz by `make_transients.py`, and the sample oscillator, decimation, pan and
+velocity modulation-target parameters are left out. The LFOs are ported from `lfo.c` and
+`modulationNode.c`.
 
 ## Terms this firmware follows
 

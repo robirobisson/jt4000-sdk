@@ -8,7 +8,7 @@
  *   tap a voice button       select it (its steps on the   open the category printed on
  *                            keys); tap it again: edit it  the button: OSC, FILTER, AMP,
  *                                                          ARP (click), SETTINGS (level,
- *                                                          FX); LFO does nothing yet
+ *                                                          FX), LFO
  *   tap SELECT               play / stop                   back to the main page
  *   turn SELECT              tempo                         page, within the category
  *   knobs                    analog filter: cutoff, reso   the page's two settings, 0..127
@@ -196,17 +196,15 @@ static void draw_edit(int track, uint16_t touching) {
     for (int i = 0; i < 2; i++) {
         int prm = i ? pg->b : pg->a, x = 44 + 44 * i;
         if (prm < 0) continue;
-        int v = lxr_get(track, prm), mx = lxr_param_max(prm);
-        char num[4];
-        *number(num, v) = 0;
-        const char *shown = lxr_value_name(prm, v);
-        if (!shown) shown = num;
+        int v = lxr_get(track, prm), mx = lxr_param_max(track, prm);
+        char buf[8];
+        const char *shown = lxr_value_text(track, prm, buf);
         jt_oled_text(x, 0, LXR_PARAM_NAME[prm]);
         jt_oled_text(x + 40 - 8 * length(shown), 8, shown);
         block(x, 17, 40, 1);
-        block(x, 16, 1 + v * 39 / mx, 2);
+        block(x, 16, 1 + v * 39 / (mx ? mx : 1), 2);
         if (!knob[i].owns) {
-            int k = x + knob_value(i, mx) * 39 / mx;
+            int k = x + knob_value(i, mx) * 39 / (mx ? mx : 1);
             for (int y = 16; y <= 18; y++) jt_oled_pixel(k, y, !jt_oled_get(k, y));
         }
     }
@@ -302,6 +300,10 @@ int main(void) {
     for (int i = 0; i < 150; i++) { held = buttons(); jt_delay_ms(8); }   /* boot screen, 1.2 s */
     enc_last = jt_encoder();
     for (int i = 0; i < 2; i++) knob[i].anchor = knob[i].raw = jt_pot(i ? JT_ADC_RESONANCE : JT_ADC_CUTOFF);
+    lxr_tempo((float)bpm);
+    /* the random LFO wave: differs per power-on with the knobs' raw readings and how long
+     * start-up took */
+    lxr_seed((uint32_t)knob[0].raw * 2654435761u ^ (uint32_t)knob[1].raw << 16 ^ audio_blocks);
 
     for (;;) {
         jt_delay_ms(8);
@@ -362,7 +364,7 @@ int main(void) {
 
         /* voice buttons. Held SELECT: mute. Main page: a press selects the voice; a tap on
          * the voice already selected opens its edit page. Edit page: a tap opens the
-         * category printed on the button (LFO has none yet). Taps count on release, so
+         * category printed on the button. Taps count on release, so
          * holding a button to play or clear its voice changes nothing else. */
         if (!escape)
             for (int i = 0; i < TRACKS; i++) {
@@ -414,6 +416,7 @@ int main(void) {
                 bpm += steps;
                 bpm = bpm < 60 ? 60 : bpm > 200 ? 200 : bpm;
                 step_samples = SR * 15.0f / (float)bpm;
+                lxr_tempo((float)bpm);
                 info_until = t + 900;
             }
         }
@@ -452,8 +455,19 @@ int main(void) {
                 const lxr_page_t *pg = edit_page(edit);
                 int prm = i ? pg->b : pg->a;
                 if (prm >= 0) {
-                    int val = knob_value(i, lxr_param_max(prm));
-                    if (val != lxr_get(edit, prm)) lxr_set(edit, prm, val);
+                    int val = knob_value(i, lxr_param_max(edit, prm));
+                    if (val != lxr_get(edit, prm)) {
+                        int other = i ? pg->a : pg->b, was = other >= 0 ? lxr_get(edit, other) : 0;
+                        jt_irq_off();                   /* the LFOs set values in render() */
+                        lxr_set(edit, prm, val);
+                        jt_irq_on();
+                        /* VOICE moves DEST to the same setting on the new voice: the DEST knob
+                         * then waits to be moved again, or it would pick another one */
+                        if (other >= 0 && lxr_get(edit, other) != was) {
+                            knob[!i].anchor = knob[!i].raw;
+                            knob[!i].owns = false;
+                        }
+                    }
                 }
             } else {
                 filter[i] = knob[i].raw >= 4000 ? 1.0f : (float)knob[i].raw * (1.0f / 4000.0f);

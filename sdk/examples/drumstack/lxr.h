@@ -32,12 +32,19 @@ enum {
     P_DIST, P_VOL,
     P_TWAVE, P_TVOL, P_TFREQ,       /* transient: Snp Ofs Clk Ck2 Tik Kik Rim Drp Hat Clp Kk2 Snr Tom Sp2 */
     P_VELO,                         /* 1: the step's level sets the voice's level */
+    P_LWAVE, P_LAMNT, P_LRATE, P_LSYNC,  /* the voice's LFO: wave, amount, rate, sync to tempo */
+    P_LVOICE, P_LDEST,              /* ...the voice and the setting it moves (0: none) */
+    P_LRTRIG, P_LPHASE,             /* ...the voice whose hits restart it (0: none), where */
     LXR_PARAMS
 };
 
 extern const char *const LXR_PARAM_NAME[LXR_PARAMS];
-uint8_t lxr_param_max(int p);
-const char *lxr_value_name(int p, int v);   /* a name for menu values (waves, filters), or 0 */
+uint8_t lxr_param_max(int voice, int p);
+/* A setting's value as shown: a name (waves, filters, LFO targets), a rate in Hz, or the
+ * number. buf holds at least 6 characters. */
+const char *lxr_value_text(int voice, int p, char *buf);
+void lxr_tempo(float bpm);                  /* for LFOs synced to the tempo */
+void lxr_seed(uint32_t seed);               /* the random LFO wave */
 
 /* Pages of two settings per voice: a, on the cutoff knob, and b, on the resonance knob
  * (-1: none), sorted into categories named after the buttons, in the buttons' order.
@@ -48,7 +55,7 @@ int lxr_page_count(int voice, int cat);
 const lxr_page_t *lxr_page(int voice, int cat, int k);   /* the k-th page of a category, or 0 */
 
 void lxr_init(void);
-void lxr_set(int voice, int p, int v);      /* main loop; v is 0..lxr_param_max(p) */
+void lxr_set(int voice, int p, int v);      /* main loop, with interrupts off; v is 0..lxr_param_max() */
 uint8_t lxr_get(int voice, int p);
 void lxr_trigger(int voice, int velocity, int open);   /* velocity 1..127; open: the hat's open decay */
 void lxr_render(float *out, int n);         /* audio interrupt: adds n samples, -1..1 per voice */

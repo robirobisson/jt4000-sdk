@@ -11,7 +11,7 @@ settings.
 
 | Control | Main page | Edit page |
 |---|---|---|
-| tap **OSC**, **LFO**, **FILTER**, **AMP**, **ARP**, **SETTINGS** | select DRUM 1, DRUM 2, DRUM 3, SNARE, CYMBAL or HAT: its steps on the keys. Tap the selected voice again: edit it | open the category printed on the button (below); **LFO** does nothing yet |
+| tap **OSC**, **LFO**, **FILTER**, **AMP**, **ARP**, **SETTINGS** | select DRUM 1, DRUM 2, DRUM 3, SNARE, CYMBAL or HAT: its steps on the keys. Tap the selected voice again: edit it | open the category printed on the button (below) |
 | **SELECT** tap | play / stop | back to the main page |
 | turn **SELECT** | tempo | page, within the category |
 | knobs | the analog filter over the whole mix: cutoff, resonance | the page's two settings, 0..127 |
@@ -56,7 +56,7 @@ are kept when you leave, so the next voice opens on the same kind of page.
 | Button | DRUM 1-3 | SNARE | CYMBAL, HAT |
 |---|---|---|---|
 | **OSC** | TUNE: PITCH, FINE · OSC: WAVE, PWM · FM: AMNT, PITCH · FM: MODE, WAVE2 | TUNE · OSC · NOISE: NOISE, MIX | TUNE · OSC · FM: WAVE2, WAVE3 · FM: M1TUN, M2TUN · FM: M1AMT, M2AMT |
-| **LFO** | (none yet) | | |
+| **LFO** | LFO: WAVE, AMNT · RATE: RATE, SYNC · DEST: VOICE, DEST · RTRIG: RTRIG, PHASE | the same | the same |
 | **FILTER** | FILT: CUT, RESO · FILT: TYPE, DRIVE | the same | the same |
 | **AMP** | AMP: ATTCK, DECAY · AMP: SLOPE · PITCH: AMNT, DECAY · PITCH: SLOPE | AMP · AMP: SLOPE, REPT · PITCH · PITCH | AMP · AMP: SLOPE, REPT (hat: SLOPE, OPEN) |
 | **ARP** | CLICK: TYPE, TUNE · CLICK: LEVEL | the same | the same |
@@ -72,6 +72,34 @@ pitch envelope amount. MODE: FM or MIX of the two oscillators. M1, M2: the cymba
 hat's two modulating oscillators. REPT: repeats (snare roll, cymbal). OPEN: the open hat's
 decay. CLICK TYPE, TUNE, LEVEL: the transient sample, its pitch, its level. VELO: whether
 the step level sets the voice's level.
+
+### LFOs
+
+Each voice has one LFO, as on the LXR. It moves one setting of any voice up and down
+around the value set for it.
+
+| Setting | Values |
+|---|---|
+| WAVE | SIN, TRI, SAWUP, SAWDN, RECT (square), RAND (a random step per cycle), EXPUP, EXPDN |
+| AMNT | 0..127: how far the setting moves, up to its whole range each way |
+| RATE | 0.0001 to 200 Hz, shown in Hz. The LXR's curve: 16 ≈ 0.47 Hz, 32 ≈ 3.4 Hz, 64 ≈ 26 Hz. Shows SYNC while SYNC is on |
+| SYNC | OFF, or 4/1, 2/1, 1/1, 1/2, 1/3, 1/4, 1/6, 1/8, 1/12, 1/16, 1/32 of a bar at the tempo; RATE then does nothing |
+| VOICE | the voice whose setting it moves; starts as the LFO's own voice |
+| DEST | OFF, or a setting of that voice, in the order of the buttons and pages |
+| RTRIG | OFF, or the voice whose hits restart the LFO |
+| PHASE | 0..127: where a restart sets the LFO in its cycle |
+
+DEST names tell apart settings that share a label on their own pages: PDEC, PAMT, PSLOP
+(pitch envelope), FMAMT, FMPIT (FM), FTYPE (filter type), CLICK, CTUNE, CLVL (the click),
+and LWAVE, LAMNT, LRATE, LSYNC, LRTRG, LPHAS (the target voice's own LFO). Changing VOICE
+keeps DEST on the same setting when the new voice has it, and sets it to OFF when not; the
+DEST knob then waits to be moved again. Setting DEST to OFF, or to another setting, puts the
+setting it leaves back to its own value.
+
+The LFOs step once per 2 ms audio block, 500 times a second (the LXR: 690). A setting with
+fewer steps than 0..127 (WAVE, TYPE, MODE) is moved around its value as a fraction of its
+own range; the LXR divides it by 127 instead, so there it stays near its first value. The
+random wave differs per power-on.
 
 Patterns 1 to 5 are factory patterns; pattern 5 plays each voice once, one after another.
 Patterns and settings are lost at power-off.
@@ -99,7 +127,7 @@ its sine from an 8 KB table. drumstack uses:
   `wavetables.h`). Below 440 Hz the LXR's table index wraps round to table 4, so it never
   reads tables 0 to 3.
 
-The firmware is 85 KB of the 96 KiB flash.
+The firmware is 89 KB of the 96 KiB flash.
 
 ### jt_osc for saw, square and triangle: tried and rejected
 
