@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 enum { LXR_DRUM1, LXR_DRUM2, LXR_DRUM3, LXR_SNARE, LXR_CYMBAL, LXR_HAT, LXR_VOICES };
+#define LXR_SUM LXR_VOICES              /* an LFO's VOICE: the mix, whose analog filter it moves */
 
 /* One list of settings for all voices; each voice uses some of them (lxr_pages). */
 enum {
@@ -33,8 +34,9 @@ enum {
     P_TWAVE, P_TVOL, P_TFREQ,       /* transient: Snp Ofs Clk Ck2 Tik Kik Rim Drp Hat Clp Kk2 Snr Tom Sp2 */
     P_VELO,                         /* 1: the step's level sets the voice's level */
     P_LWAVE, P_LAMNT, P_LRATE, P_LSYNC,  /* the voice's LFO: wave, amount, rate, sync to tempo */
-    P_LVOICE, P_LDEST,              /* ...the voice and the setting it moves (0: none) */
+    P_LVOICE, P_LDEST,              /* ...the voice (or LXR_SUM) and the setting it moves (0: none) */
     P_LRTRIG, P_LPHASE,             /* ...the voice whose hits restart it (0: none), where */
+    P_MCUT, P_MRESO,                /* LFO targets of LXR_SUM only: the analog filter after the mix */
     LXR_PARAMS
 };
 
@@ -45,6 +47,10 @@ uint8_t lxr_param_max(int voice, int p);
 const char *lxr_value_text(int voice, int p, char *buf);
 void lxr_tempo(float bpm);                  /* for LFOs synced to the tempo */
 void lxr_seed(uint32_t seed);               /* the random LFO wave */
+/* The analog filter (jt_filter's 0..1000): the knobs' values from the main loop, and the
+ * values with the LFOs that move it, for render() to send once per block. */
+void lxr_master(uint16_t cutoff, uint16_t resonance);
+void lxr_master_out(uint16_t *cutoff, uint16_t *resonance);
 
 /* Pages of two settings per voice: a, on the cutoff knob, and b, on the resonance knob
  * (-1: none), sorted into categories named after the buttons, in the buttons' order.

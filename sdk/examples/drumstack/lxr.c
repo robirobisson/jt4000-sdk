@@ -361,6 +361,7 @@ enum { LFO_SINE, LFO_TRI, LFO_SAW_UP, LFO_SAW_DOWN, LFO_REC, LFO_NOISE, LFO_EXP_
 #define LFO_MAX_F 200.0f
 
 static lfo_t lfo[LXR_VOICES];
+static volatile uint16_t master[2] = {1000, 0}, master_out[2] = {1000, 0};   /* cutoff, resonance */
 static float tempo = 126.0f;
 static uint32_t rng = 2463534242u;
 
@@ -397,12 +398,20 @@ static float lfo_value(lfo_t *l) {      /* lfo_calc: 0..1 */
 
 static void apply(int voice, int p, int val);
 
-/* modNode_updateValue: once per block, for each LFO with a target */
+/* modNode_updateValue: once per block, for each LFO with a target. The analog filter is
+ * moved in its own 0..1000 steps, around the knobs' values; the LXR has no such target. */
 static void lfo_block(void) {
+    uint16_t out[2] = {master[0], master[1]};
     for (int d = 0; d < LXR_VOICES; d++) {
         lfo_t *l = &lfo[d];
         float val = lfo_value(l);
         if (l->dest < 0) continue;
+        if (l->dest >= P_MCUT) {
+            int m = l->dest - P_MCUT;
+            float x = (float)master[m] + l->amount * (val * 2.0f - 1.0f) * 1000.0f;
+            out[m] = (uint16_t)(x < 0.0f ? 0.0f : x > 1000.0f ? 1000.0f : x);
+            continue;
+        }
         int t = l->voice, p = l->dest, mx = lxr_param_max(t, p);
         float x = (float)kit[t][p] / (float)mx + l->amount * (val * 2.0f - 1.0f);
         x = x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
@@ -410,6 +419,18 @@ static void lfo_block(void) {
         if (q > mx) q = mx;
         if (q != l->last) { l->last = (int16_t)q; apply(t, p, q); }
     }
+    master_out[0] = out[0];
+    master_out[1] = out[1];
+}
+
+void lxr_master(uint16_t cutoff, uint16_t resonance) {
+    master[0] = cutoff;
+    master[1] = resonance;
+}
+
+void lxr_master_out(uint16_t *cutoff, uint16_t *resonance) {
+    *cutoff = master_out[0];
+    *resonance = master_out[1];
 }
 
 static void dist_block(voice_t *v, float *buf, int n, int smooth) {   /* distortion.c */
@@ -562,7 +583,7 @@ static const char *const DEST_NAME[LXR_PARAMS] = {
     [P_FDRIVE] = "DRIVE", [P_DIST] = "DIST", [P_VOL] = "VOL",
     [P_TWAVE] = "CLICK", [P_TVOL] = "CLVL", [P_TFREQ] = "CTUNE", [P_VELO] = "VELO",
     [P_LWAVE] = "LWAVE", [P_LAMNT] = "LAMNT", [P_LRATE] = "LRATE", [P_LSYNC] = "LSYNC",
-    [P_LRTRIG] = "LRTRG", [P_LPHASE] = "LPHAS",
+    [P_LRTRIG] = "LRTRG", [P_LPHASE] = "LPHAS", [P_MCUT] = "CUT", [P_MRESO] = "RESO",
 };
 
 static int dest_list(int voice, int8_t *out);
@@ -575,7 +596,7 @@ uint8_t lxr_param_max(int voice, int p) {
     case P_MIXMOD: case P_VELO: return 1;
     case P_LWAVE: return LFO_WAVES - 1;
     case P_LSYNC: return 11;
-    case P_LVOICE: return LXR_VOICES - 1;
+    case P_LVOICE: return LXR_SUM;
     case P_LRTRIG: return LXR_VOICES;
     case P_LDEST: { int8_t list[48]; return (uint8_t)(dest_list(lfo[voice].voice, list) - 1); }
     default: return 127;
@@ -614,7 +635,7 @@ const char *lxr_value_text(int voice, int p, char *buf) {
                                                  "EXPUP", "EXPDN"};
     static const char *const SYNC[12] = {"OFF", "4/1", "2/1", "1/1", "1/2", "1/3", "1/4", "1/6",
                                          "1/8", "1/12", "1/16", "1/32"};
-    static const char *const VOICE[LXR_VOICES] = {"DRUM1", "DRUM2", "DRUM3", "SNARE", "CYMBL", "HIHAT"};
+    static const char *const VOICE[LXR_SUM + 1] = {"DRUM1", "DRUM2", "DRUM3", "SNARE", "CYMBL", "HIHAT", "SUM"};
     int v = kit[voice][p];
     switch (p) {
     case P_WAVE: case P_WAVE2: case P_WAVE3: return WAVE[v];
@@ -668,10 +689,16 @@ int lxr_page_count(int voice, int cat) {
 }
 
 /* The settings an LFO can move on a voice, in the order of the buttons and pages, after
- * OFF (-1). Not the LFO's own voice and target, as on the LXR (Cc2Text.c, modTargets). */
+ * OFF (-1). Not the LFO's own voice and target, as on the LXR (Cc2Text.c, modTargets).
+ * LXR_SUM has the analog filter's cutoff and resonance only. */
 static int dest_list(int voice, int8_t *out) {
     int n = 0;
     out[n++] = -1;
+    if (voice == LXR_SUM) {
+        out[n++] = P_MCUT;
+        out[n++] = P_MRESO;
+        return n;
+    }
     for (int c = 0; c < LXR_CATS; c++)
         for (const lxr_page_t *pg = PAGES[voice]; pg->name; pg++)
             if (pg->cat == c)
@@ -685,7 +712,12 @@ static int dest_list(int voice, int8_t *out) {
 /* Point a voice's LFO at another setting: the one it leaves goes back to its own value */
 static void lfo_target(int voice, int target, int dest) {
     lfo_t *l = &lfo[voice];
-    if (l->dest >= 0) apply(l->voice, l->dest, kit[l->voice][l->dest]);
+    if (l->dest >= 0 && l->dest < P_MCUT) apply(l->voice, l->dest, kit[l->voice][l->dest]);
+    /* between a voice and SUM, a filter target stays a filter target */
+    if (target == LXR_SUM && dest == P_FFREQ) dest = P_MCUT;
+    else if (target == LXR_SUM && dest == P_RESO) dest = P_MRESO;
+    else if (target != LXR_SUM && dest == P_MCUT) dest = P_FFREQ;
+    else if (target != LXR_SUM && dest == P_MRESO) dest = P_RESO;
     l->voice = (uint8_t)target;
     l->dest = (int8_t)dest;
     l->last = -1;

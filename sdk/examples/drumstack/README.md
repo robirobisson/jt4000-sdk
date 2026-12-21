@@ -84,8 +84,8 @@ around the value set for it.
 | AMNT | 0..127: how far the setting moves, up to its whole range each way |
 | RATE | 0.0001 to 200 Hz, shown in Hz. The LXR's curve: 16 ≈ 0.47 Hz, 32 ≈ 3.4 Hz, 64 ≈ 26 Hz. Shows SYNC while SYNC is on |
 | SYNC | OFF, or 4/1, 2/1, 1/1, 1/2, 1/3, 1/4, 1/6, 1/8, 1/12, 1/16, 1/32 of a bar at the tempo; RATE then does nothing |
-| VOICE | the voice whose setting it moves; starts as the LFO's own voice |
-| DEST | OFF, or a setting of that voice, in the order of the buttons and pages |
+| VOICE | the voice whose setting it moves, or SUM: the mix's analog filter; starts as the LFO's own voice |
+| DEST | OFF, or a setting of that voice, in the order of the buttons and pages. With VOICE SUM: OFF, CUT, RESO |
 | RTRIG | OFF, or the voice whose hits restart the LFO |
 | PHASE | 0..127: where a restart sets the LFO in its cycle |
 
@@ -95,6 +95,12 @@ and LWAVE, LAMNT, LRATE, LSYNC, LRTRG, LPHAS (the target voice's own LFO). Chang
 keeps DEST on the same setting when the new voice has it, and sets it to OFF when not; the
 DEST knob then waits to be moved again. Setting DEST to OFF, or to another setting, puts the
 setting it leaves back to its own value.
+
+With VOICE **SUM**, DEST CUT and RESO move the analog filter that the knobs set on the main
+page, around the knobs' values, so the knobs still set the centre while an LFO moves it.
+Turning VOICE between a voice and SUM keeps a filter target a filter target: the voice's
+CUT becomes the mix's CUT, and back. The analog filter is set once per audio block (2 ms),
+in its own 0..1000 steps; the LXR has no such target.
 
 The LFOs step once per 2 ms audio block, 500 times a second (the LXR: 690). A setting with
 fewer steps than 0..127 (WAVE, TYPE, MODE) is moved around its value as a fraction of its

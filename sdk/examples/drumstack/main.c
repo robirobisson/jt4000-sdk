@@ -26,6 +26,8 @@
  * and goes dark when it plays. Edit page: the open category's button is lit.
  * A knob does nothing after a change of page, category or voice until it has moved: the
  * analog filter keeps its setting while an edit page is open.
+ * An LFO can also move the analog filter (VOICE SUM, DEST CUT or RESO): render() sends
+ * the knobs' values, moved by the LFOs, to jt_filter() once per block.
  *
  * The voices are in lxr.c (GPL-3.0-only, ported from the LXR-02 firmware), so this
  * example as a whole is GPL-3.0-only: see NOTICE.md. */
@@ -100,6 +102,9 @@ static void render(int16_t *out, int n) {
         if (audition[t]) { play(t, audition[t]); audition[t] = 0; }
     for (int i = 0; i < n; i++) mix[i] = 0.0f;
     lxr_render(mix, n);
+    uint16_t cut, reso;
+    lxr_master_out(&cut, &reso);            /* the knobs' filter, moved by the LFOs */
+    jt_filter(cut, reso);
     for (int i = 0; i < n; i++) out[i] = (int16_t)(jt_softclip(mix[i] * GAIN) * 31000.0f);
 }
 
@@ -474,7 +479,7 @@ int main(void) {
             }
         }
         last_job = job;
-        jt_filter((uint16_t)(filter[0] * 1000.0f), (uint16_t)(filter[1] * 1000.0f));
+        lxr_master((uint16_t)(filter[0] * 1000.0f), (uint16_t)(filter[1] * 1000.0f));   /* render() sends it */
 
         /* lights. Main page: a voice's button flashes when it plays; the selected voice's is
          * lit and goes dark when it plays. Edit page: the open category's button is lit. */
