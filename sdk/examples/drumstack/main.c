@@ -17,8 +17,9 @@
  *   hold SELECT + voice      mute / unmute the button's voice (both pages)
  *   hold SELECT + turn       swing (both)
  *   hold SELECT + key        go to that pattern at the end of the bar (both)
- *   hold voice + key         play the button's voice (lower keys softer; hat: top 4 keys
- *                            open) (both)
+ *   hold voice + key         load sound preset 1..16 into the button's voice; stopped, it
+ *                            plays once. Held, the display shows the presets on the keys
+ *                            (both)
  *   hold voice + hold SELECT clear the button's voice's steps after a second; the display
  *                            counts down (both)
  *
@@ -159,6 +160,7 @@ static int length(const char *s) {
 
 static const char *const NAMES[TRACKS] = {"DRUM 1", "DRUM 2", "DRUM 3", "SNARE", "CYMBAL", "HAT"};
 static const char *const SHORT[TRACKS] = {"DRUM1", "DRUM2", "DRUM3", "SNARE", "CYMBL", "HIHAT"};
+static int8_t preset_of[TRACKS] = {-1, -1, -1, -1, -1, -1};   /* the last loaded; -1: start sound */
 
 /* The bottom of both pages: a box per step of one voice, filled up to its level, a line
  * over the key being touched, and the step playing marked above. */
@@ -234,6 +236,42 @@ static void draw_info(int bpm) {
     }
 }
 
+/* The keyboard as it is printed on the synth: ten white keys side by side, six black keys
+ * on the joins (as in examples/simon). The key of preset n is filled. */
+static void draw_piano(int y, int lit) {
+    static const uint8_t WHITE[10] = {0, 1, 3, 5, 6, 8, 10, 12, 13, 15};
+    static const uint8_t BLACK[6][2] = {{2, 2}, {4, 3}, {7, 5}, {9, 6}, {11, 7}, {14, 9}};
+    for (int i = 0; i < 10; i++) {
+        frame(4 + 12 * i, y, 13, 13);
+        if (WHITE[i] == lit) block(6 + 12 * i, y + 7, 9, 4);
+    }
+    for (int i = 0; i < 6; i++) {
+        int x = 4 + 12 * BLACK[i][1] - 4;
+        for (int py = y; py < y + 8; py++)
+            for (int px = x; px < x + 9; px++) jt_oled_pixel(px, py, false);
+        frame(x, y, 9, 8);
+        if (BLACK[i][0] == lit) block(x + 2, y + 2, 5, 4);
+    }
+}
+
+/* Holding a voice button: its preset on the keys, "SNARE SOUND 3" and the kit's name */
+static void draw_preset(int track) {
+    char line[17], *p = copy(line, SHORT[track]);
+    if (lxr_preset_count() == 0) {
+        p = copy(p, " NO PRESETS");
+        *p = 0;
+        jt_oled_text(0, 0, line);
+        jt_oled_text(0, 12, "SEE THE README");
+        return;
+    }
+    p = copy(p, " SOUND ");
+    if (preset_of[track] >= 0) p = number(p, preset_of[track] + 1);
+    *p = 0;
+    jt_oled_text(0, 0, line);
+    jt_oled_text(0, 8, preset_of[track] >= 0 ? lxr_preset_name(preset_of[track]) : "START");
+    draw_piano(18, preset_of[track]);
+}
+
 /* Holding a voice and SELECT for CLEAR_MS clears the voice's steps */
 #define CLEAR_MS 1000
 
@@ -293,6 +331,8 @@ int main(void) {
     bool shift_acted = false;
     int cleared = -1;
     uint32_t cleared_until = 0;
+    int held_voice = -1, preset_shown = -1;     /* for the preset display */
+    uint32_t held_since = 0, preset_until = 0;
     int32_t enc_last;
 
     jt_init();
@@ -364,6 +404,7 @@ int main(void) {
                 select_mode = SEL_USED;
             }
         }
+        if (voice != held_voice) { held_voice = voice; held_since = t; }
         bool shift = select_mode == SEL_SHIFT && (now & 64);
         if (shift && t - select_since > 250) info_until = t + 200;   /* tempo, swing, pattern */
 
@@ -426,7 +467,8 @@ int main(void) {
             }
         }
 
-        /* keys: with SELECT held, a pattern; with a voice held, play it; otherwise the steps */
+        /* keys: with SELECT held, a pattern; with a voice held, load a preset into it;
+         * otherwise the steps */
         if (shift) {
             int k = jt_keyboard_lowest(down);
             if (k >= 0) { queued = k; shift_acted = true; info_until = t + 900; }
@@ -434,7 +476,15 @@ int main(void) {
         } else if (voice >= 0 && !escape) {
             int k = jt_keyboard_lowest(down);
             if (k >= 0) {
-                audition[voice] = (uint8_t)(voice == LXR_HAT ? (k >= 12 ? 3 : k >= 6 ? 2 : 1) : 1 + k * 3 / 16);
+                if (k < lxr_preset_count()) {
+                    jt_irq_off();                   /* render() reads the settings */
+                    lxr_preset(voice, k);
+                    jt_irq_on();
+                    preset_of[voice] = (int8_t)k;
+                    if (!playing) audition[voice] = 2;          /* stopped: hear it once */
+                }
+                preset_shown = voice;
+                preset_until = t + 900;
                 voice_used |= (uint8_t)(1u << voice);
             }
             edited |= stable;
@@ -497,6 +547,8 @@ int main(void) {
         if (select_mode == SEL_ON_VOICE)
             draw_clear(on_voice, CLEAR_MS - (int)(t - select_since), false);
         else if (t < cleared_until) draw_clear(cleared, 0, true);
+        else if (t < preset_until) draw_preset(preset_shown);
+        else if (voice >= 0 && !escape && !(now & 64) && t - held_since > 300) draw_preset(voice);
         else if (t < info_until) draw_info(bpm);
         else if (edit >= 0) draw_edit(edit, stable);
         else draw(sel, stable);

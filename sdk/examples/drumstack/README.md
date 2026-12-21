@@ -20,7 +20,7 @@ settings.
 | hold **SELECT**, press a voice button | mute / unmute the voice | the same: the button's voice |
 | hold **SELECT**, turn | swing | the same |
 | hold **SELECT**, touch a key | go to that pattern at the end of the bar | the same |
-| hold a voice button, touch a key | play the voice; lower keys softer, hat: the top 4 keys open | the same: the button's voice |
+| hold a voice button, touch a key | load sound preset 1 to 16 into the button's voice (below); while the sequencer is stopped, the voice plays once | the same: the button's voice |
 | hold a voice button, hold **SELECT** 1 s | clear the voice's steps (the display counts down) | the same: the button's voice |
 
 A voice button counts as a tap when it is let go without having been used with a key or
@@ -107,6 +107,62 @@ fewer steps than 0..127 (WAVE, TYPE, MODE) is moved around its value as a fracti
 own range; the LXR divides it by 127 instead, so there it stays near its first value. The
 random wave differs per power-on.
 
+### Sound presets
+
+![The preset display: SNARE SOUND 3, Simmoner, key 3 filled](../../../docs/assets/shots/drumstack-presets.png)
+
+Each voice has 16 sound presets, one on each key. Hold a voice button: after 0.3 s the
+display shows the voice's preset, its kit's name and its key on a drawn keyboard. Touch a
+key while holding the button: the voice takes that preset, and the display shows it for
+0.9 s. The voice keeps its steps; the other voices keep their sounds. START means the
+voice still has the sound it started with.
+
+Preset n of every voice is that voice's sound in one LXR-02 factory kit:
+
+| Key | Kit | Why |
+|---|---|---|
+| 1 | Initkit | the LXR's start kit: drumstack's start sound, with VELO as the kit has it |
+| 2 | Drumtrix | no FX; sine drums with rim and tom clicks |
+| 3 | Simmoner | no FX; sine toms with long decays, five click types |
+| 4 | Junglist | nothing lost; short kick, long toms |
+| 5 | Schiebt | no FX; sine kick, long low drum 3 |
+| 6 | Lectro | no FX, little distortion; high tom, long open hat |
+| 7 | Stomp | no FX; square-wave toms |
+| 8 | Kraftwok | light FX only; PWM drum, long noise cymbal |
+| 9 | Metroid | no FX; square kick, PWM toms |
+| 10 | Tetrix | no FX; square and PWM, five LFOs |
+| 11 | MillsBel | light FX; sine cymbal, long tom |
+| 12 | Loadin | sine, square and saw toms at one pitch |
+| 13 | Boom ! | high square tom, three noise oscillators in the cymbal |
+| 14 | Broke | very long low toms and cymbal |
+| 15 | Steelbar | five LFOs, metallic settings |
+| 16 | 8-bit | saw, square and PWM |
+
+The kits were chosen from their settings, not by ear: none uses the LXR's sample
+oscillator, and each loses little without the LXR's master FX and decimation. 11 of the
+16 use the master FX on the LXR, so they sound drier here.
+
+A preset holds every setting drumstack has for its voice, and four it keeps without playing
+them yet: **DECIM** (the LXR's per-voice decimation), **VAMT** and **VDEST** (the velocity
+target: how far the step's level moves one setting of the voice), and **FXSND** (whether the
+voice goes to the LXR's FX bus). A kit's LFO or velocity target on another voice, or on a
+setting drumstack lacks (pan), is dropped, since a preset is loaded into one voice alone:
+17 LFO targets in these 16 kits (`make_presets.py` lists them). A click wave beyond the
+LXR's 14 becomes SNP, as the LXR does (`transient_setWaveform`).
+
+**Making the presets.** The kits are Erica Synths', and their download has no licence, so
+neither they nor `presets.h` are in git. Without `presets.h` the firmware builds with no
+presets and holding a voice shows NO PRESETS. To make it:
+
+1. Download **Factory SD content** (`LXR_factory_SD_image_06.07.zip`) from the LXR-02's
+   product page on ericasynths.lv, and unpack the folders `PROJ00` to `PROJ05` into
+   `examples/drumstack/lxr_sd/`.
+2. From `sdk/`: `uv run python examples/drumstack/make_presets.py --lxr <lxr-desktop-app> --sd examples/drumstack/lxr_sd`
+3. Build. The presets take 3.5 KB of flash.
+
+A firmware built with `presets.h` contains the kits' settings: whether it may be passed on
+depends on Erica Synths' terms for the kits, not on the GPL.
+
 Patterns 1 to 5 are factory patterns; pattern 5 plays each voice once, one after another.
 Patterns and settings are lost at power-off.
 
@@ -119,7 +175,17 @@ Patterns and settings are lost at power-off.
 | CYMBAL, HAT | three oscillators, two of them frequency-modulating the third, through a filter; the hat has a closed and an open decay |
 
 All voices have attack, decay and slope, distortion, volume and velocity. The start values are
-the LXR's init kit, decoded from its `initKit.c`; they were not tuned by ear on the JT-4000.
+the LXR's init kit, decoded from its `initKit.c`; they were not tuned by ear on the JT-4000,
+and neither were the presets.
+
+## The LXR's master FX
+
+The LXR has one master effect slot (`FxBus.c`); each voice is sent to it by setting its
+output to FX. The slot holds one of: **drive** (tube, fold or clip), **ring modulator**,
+**compressor** or **delay** (normal or ping-pong), with a dry/wet mix and up to four
+settings. A plate reverb is in the source but switched off (`USE_REVERB 0` in `FxBus.h`).
+drumstack has none of them; the presets keep each voice's send (FXSND) but not the kit's
+effect settings.
 
 ## Differences from the LXR
 
@@ -133,7 +199,20 @@ its sine from an 8 KB table. drumstack uses:
   `wavetables.h`). Below 440 Hz the LXR's table index wraps round to table 4, so it never
   reads tables 0 to 3.
 
-The firmware is 89 KB of the 96 KiB flash.
+The voice filters keep each cutoff's frequency in Hz, up to 14.4 kHz. The LXR's filter
+runs away at high resonance once its cutoff passes 0.22 of the sample rate, which at
+44.14 kHz is 9.7 kHz but at 32 kHz is 7.0 kHz. Above 7.0 kHz drumstack caps the resonance:
+from 127 down to about 36 at 14.4 kHz. Without the cap, Simmoner's cymbal and Steelbar's
+snare produced NaN samples (measured in the host build; 188,496 filter settings now stay
+stable with full-scale noise and squares).
+
+Cymbals and hats have most of their energy above 10 kHz (Lectro's hat 80 %). The kits'
+balance is the LXR's own: at 44.14 kHz they measure within 1 dB of drumstack's 32 kHz
+levels. On the synth they also lose highs on the way out: holding each sample for 1/32000 s
+costs 3 dB at 10 kHz and 6 dB at 14 kHz, and the analog filter (cutoff knob) comes after
+that. With the cutoff knob below fully open, the hats lose most of their level.
+
+The firmware is 94 KB of the 96 KiB flash with the presets, 89 KB without.
 
 ### jt_osc for saw, square and triangle: tried and rejected
 
@@ -210,3 +289,4 @@ its maximum (the other examples are at 23 to 30 %). The `jt_osc` version needed 
 | `wavetables.h` | the LXR's saw, square and triangle tables 4 to 10, made by `make_wavetables.py` from its `wavetable.c` |
 | `transients.h` | 12 transient samples, made by `make_transients.py` from the LXR's `transientTables.c` |
 | `compare/` | the measurement against the LXR's code |
+| `make_presets.py` | writes `presets.h` from LXR-02 kit files (not in git: see Sound presets) |

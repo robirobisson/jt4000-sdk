@@ -13,6 +13,7 @@
  * - 32 kHz instead of 44.14 kHz. Envelopes still step once per 64-sample block, as on the
  *   LXR (2 ms here, 1.45 ms there), with each step scaled by 44140/32000 so times stay the
  *   same in seconds. Filter cutoffs keep their frequency in Hz up to 14.4 kHz (0.45 of 32 kHz).
+ *   Above 7.0 kHz the filter's resonance is capped so that it stays stable (svf_freq).
  * - The sine comes from jt_osc (sdk/src/dsp.c) instead of the LXR's 8 KB sine table; it
  *   measured the same. Saw, square and triangle read the LXR's own tables, but only the 7
  *   of 11 per wave that the LXR reads (wavetables.h, 43 KB). jt_osc's saw and square were
@@ -271,7 +272,7 @@ static void trans_block(trans_t *t, float *buf, int n) {
 
 /* ---------------------------------------------------------------- filter */
 enum { F_LP = 1, F_HP, F_BP, F_UBP, F_NOTCH, F_PEAK, F_LP2, F_OFF };
-typedef struct { float f, g, q, s1, s2, a, b, drive; uint8_t open; } svf_t;   /* ResonantFilter.c */
+typedef struct { float f, g, q, qmin, s1, s2, a, b, drive; uint8_t open; } svf_t;   /* ResonantFilter.c */
 
 static float fast_tan(float x) { float x2 = x * x; return (-15.0f * x + x * x2) / (3.0f * (-5.0f + 2.0f * x2)); }
 static float tanh_xdx(float x) { float a = x * x; return ((a + 105.0f) * a + 945.0f) / ((15.0f * a + 420.0f) * a + 945.0f); }
@@ -286,6 +287,12 @@ static void svf_freq(svf_t *s, int v) {
     if (f > 0.4499f) f = 0.4499f;       /* ...up to 0.45 of this sample rate */
     s->f = f;
     s->g = fast_tan(3.14159265f * f);
+    /* The least damping that stays stable at this f, measured with full-scale noise and
+     * squares, every type and drive: none needed up to f 0.22, then q 0.10 at 0.23 up to
+     * 0.64 at 0.45; the line below keeps 0.03 to 0.08 above that. The LXR, at 44.14 kHz,
+     * reaches f 0.22 only above 9.7 kHz; here the same Hz gives f 1.38 times higher, and
+     * without this Simmoner's cymbal and Steelbar's snare ran away to NaN. */
+    s->qmin = f < 0.22f ? 0.0f : f < 0.30f ? 0.10f + 3.5f * (f - 0.22f) : 0.38f + 2.26f * (f - 0.30f);
 }
 static void svf_reso(svf_t *s, int v) {
     s->q = 1.0f - (float)v / 127.0f;
@@ -294,7 +301,7 @@ static void svf_reso(svf_t *s, int v) {
 
 static void svf_block(svf_t *s, int type, float *buf, int n) {
     if (type == F_OFF || type < F_LP) return;
-    const float f = s->g, R = s->open ? 1.0f : s->q, ff = f * f;
+    const float f = s->g, R = s->open ? 1.0f : s->q > s->qmin ? s->q : s->qmin, ff = f * f;
     if (type == F_LP2) {                /* the naive 2-pole low-pass */
         float f2 = s->f * 2.21f;
         float q = (1.0f - s->q) * 1.4f + (1.0f - s->q) / (1.0f - f2);
@@ -584,6 +591,7 @@ static const char *const DEST_NAME[LXR_PARAMS] = {
     [P_TWAVE] = "CLICK", [P_TVOL] = "CLVL", [P_TFREQ] = "CTUNE", [P_VELO] = "VELO",
     [P_LWAVE] = "LWAVE", [P_LAMNT] = "LAMNT", [P_LRATE] = "LRATE", [P_LSYNC] = "LSYNC",
     [P_LRTRIG] = "LRTRG", [P_LPHASE] = "LPHAS", [P_MCUT] = "CUT", [P_MRESO] = "RESO",
+    [P_DECIM] = "DECIM", [P_VAMT] = "VAMT", [P_VDEST] = "VDEST", [P_FXSEND] = "FXSND",
 };
 
 static int dest_list(int voice, int8_t *out);
@@ -593,7 +601,8 @@ uint8_t lxr_param_max(int voice, int p) {
     case P_WAVE: case P_WAVE2: case P_WAVE3: return WAVES - 1;
     case P_FTYPE: return F_OFF - 1;     /* shown 0..7: LP HP BP UBP NCH PEK LP2 OFF */
     case P_TWAVE: return TR_COUNT + 1;
-    case P_MIXMOD: case P_VELO: return 1;
+    case P_MIXMOD: case P_VELO: case P_FXSEND: return 1;
+    case P_VDEST: return LXR_PARAMS;
     case P_LWAVE: return LFO_WAVES - 1;
     case P_LSYNC: return 11;
     case P_LVOICE: return LXR_SUM;
@@ -728,6 +737,42 @@ static void lfo_target(int voice, int target, int dest) {
     if (!k) l->dest = -1;                   /* the new voice does not have that setting */
     kit[voice][P_LVOICE] = (uint8_t)target;
     kit[voice][P_LDEST] = (uint8_t)k;
+}
+
+#if __has_include("presets.h")
+#define LXR_NO_DEST 0xFF
+#include "presets.h"
+#else
+#define LXR_PRESETS 0
+#endif
+
+int lxr_preset_count(void) { return LXR_PRESETS; }
+
+const char *lxr_preset_name(int n) {
+#if LXR_PRESETS
+    if (n >= 0 && n < LXR_PRESETS) return PRESET_NAME[n];
+#endif
+    (void)n;
+    return "";
+}
+
+/* Every stored setting through lxr_set, as a knob would; the LFO's target last, once its
+ * other settings are in place. A preset's targets are all on its own voice. */
+void lxr_preset(int voice, int n) {
+#if LXR_PRESETS
+    if (voice < 0 || voice >= LXR_VOICES || n < 0 || n >= LXR_PRESETS) return;
+    const uint8_t *f = PRESET_FIELD[voice], *v = PRESET[voice][n];
+    int dest = -1;
+    for (int i = 0; i < PRESET_FIELDS && f[i] != 0xFF; i++) {
+        if (f[i] == P_LDEST) dest = v[i] == LXR_NO_DEST ? -1 : v[i];
+        else if (f[i] != P_LVOICE) lxr_set(voice, f[i], v[i]);
+    }
+    lfo_target(voice, voice, dest);
+    vc[voice].shape_smooth = vc[voice].shape;   /* no glide from the old sound's envelope */
+#else
+    (void)voice;
+    (void)n;
+#endif
 }
 
 const lxr_page_t *lxr_page(int voice, int cat, int k) {

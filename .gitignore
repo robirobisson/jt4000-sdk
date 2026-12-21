@@ -32,3 +32,8 @@ probes/
 # The web flasher serves these; `uv run web/build.py` writes them at deploy time
 web/firmware/
 web/play/
+
+# drumstack: the LXR-02 factory SD content and the presets made from it (Erica Synths;
+# not redistributed): see sdk/examples/drumstack/README.md
+sdk/examples/drumstack/lxr_sd/
+sdk/examples/drumstack/presets.h

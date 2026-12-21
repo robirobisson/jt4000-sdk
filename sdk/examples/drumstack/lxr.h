@@ -37,6 +37,10 @@ enum {
     P_LVOICE, P_LDEST,              /* ...the voice (or LXR_SUM) and the setting it moves (0: none) */
     P_LRTRIG, P_LPHASE,             /* ...the voice whose hits restart it (0: none), where */
     P_MCUT, P_MRESO,                /* LFO targets of LXR_SUM only: the analog filter after the mix */
+    /* Kept from the presets, with no effect yet: the LXR's per-voice decimation (0..127),
+     * the velocity target's amount and setting (a setting of this voice + 1; 0: none), and
+     * the send to the LXR's FX bus (0, 1). */
+    P_DECIM, P_VAMT, P_VDEST, P_FXSEND,
     LXR_PARAMS
 };
 
@@ -53,8 +57,7 @@ void lxr_master(uint16_t cutoff, uint16_t resonance);
 void lxr_master_out(uint16_t *cutoff, uint16_t *resonance);
 
 /* Pages of two settings per voice: a, on the cutoff knob, and b, on the resonance knob
- * (-1: none), sorted into categories named after the buttons, in the buttons' order.
- * LFO has none yet. */
+ * (-1: none), sorted into categories named after the buttons, in the buttons' order. */
 enum { LXR_CAT_OSC, LXR_CAT_LFO, LXR_CAT_FILTER, LXR_CAT_AMP, LXR_CAT_ARP, LXR_CAT_SETTINGS, LXR_CATS };
 typedef struct { uint8_t cat; const char *name; int8_t a, b; } lxr_page_t;
 int lxr_page_count(int voice, int cat);
@@ -63,7 +66,12 @@ const lxr_page_t *lxr_page(int voice, int cat, int k);   /* the k-th page of a c
 void lxr_init(void);
 void lxr_set(int voice, int p, int v);      /* main loop, with interrupts off; v is 0..lxr_param_max() */
 uint8_t lxr_get(int voice, int p);
-void lxr_trigger(int voice, int velocity, int open);   /* velocity 1..127; open: the hat's open decay */
+void lxr_trigger(int voice, int velocity, int open);
+/* Sound presets: preset n of a voice is that voice's sound in one of 16 LXR-02 kits
+ * (make_presets.py writes presets.h; without it there are none). */
+int lxr_preset_count(void);
+const char *lxr_preset_name(int n);
+void lxr_preset(int voice, int n);          /* main loop, with interrupts off */   /* velocity 1..127; open: the hat's open decay */
 void lxr_render(float *out, int n);         /* audio interrupt: adds n samples, -1..1 per voice */
 
 #endif
