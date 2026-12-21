@@ -40,10 +40,12 @@ uint8_t lxr_param_max(int p);
 const char *lxr_value_name(int p, int v);   /* a name for menu values (waves, filters), or 0 */
 
 /* Pages of two settings per voice: a, on the cutoff knob, and b, on the resonance knob
- * (-1: none). A voice's list ends with a page whose name is 0. */
-typedef struct { const char *name; int8_t a, b; } lxr_page_t;
-extern const lxr_page_t *const LXR_PAGES[LXR_VOICES];
-int lxr_page_count(int voice);
+ * (-1: none), sorted into categories named after the buttons, in the buttons' order.
+ * LFO has none yet. */
+enum { LXR_CAT_OSC, LXR_CAT_LFO, LXR_CAT_FILTER, LXR_CAT_AMP, LXR_CAT_ARP, LXR_CAT_SETTINGS, LXR_CATS };
+typedef struct { uint8_t cat; const char *name; int8_t a, b; } lxr_page_t;
+int lxr_page_count(int voice, int cat);
+const lxr_page_t *lxr_page(int voice, int cat, int k);   /* the k-th page of a category, or 0 */
 
 void lxr_init(void);
 void lxr_set(int voice, int p, int v);      /* main loop; v is 0..lxr_param_max(p) */

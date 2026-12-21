@@ -5,23 +5,27 @@
  * Two pages. The main page shows all six voices; the edit page shows one voice's settings.
  *
  *                            main page                     edit page
- *   tap a voice button       select it (its steps on the   edit that voice
- *                            keys); tap it again: edit it
+ *   tap a voice button       select it (its steps on the   open the category printed on
+ *                            keys); tap it again: edit it  the button: OSC, FILTER, AMP,
+ *                                                          ARP (click), SETTINGS (level,
+ *                                                          FX); LFO does nothing yet
  *   tap SELECT               play / stop                   back to the main page
- *   turn SELECT              tempo                         page (12 pages of two settings)
+ *   turn SELECT              tempo                         page, within the category
  *   knobs                    analog filter: cutoff, reso   the page's two settings, 0..127
  *   touch a key              add a step, or remove it      the same, for the edited voice
  *   hold a key + turn SELECT the step's level (soft, normal, accent; hat: soft, closed, open)
- *   hold SELECT + voice      mute / unmute it (both pages)
+ *   hold SELECT + voice      mute / unmute the button's voice (both pages)
  *   hold SELECT + turn       swing (both)
  *   hold SELECT + key        go to that pattern at the end of the bar (both)
- *   hold voice + key         play the voice (lower keys softer; hat: top 4 keys open) (both)
- *   hold voice + hold SELECT clear its steps after a second; the display counts down (both)
+ *   hold voice + key         play the button's voice (lower keys softer; hat: top 4 keys
+ *                            open) (both)
+ *   hold voice + hold SELECT clear the button's voice's steps after a second; the display
+ *                            counts down (both)
  *
- * Lights: a voice's button flashes when it plays. On the main page the selected voice's is
- * lit and goes dark when it plays; on the edit page the edited voice's stays lit.
- * A knob does nothing after a change of page or voice until it has moved: the analog
- * filter keeps its setting while an edit page is open.
+ * Lights. Main page: a voice's button flashes when it plays; the selected voice's is lit
+ * and goes dark when it plays. Edit page: the open category's button is lit.
+ * A knob does nothing after a change of page, category or voice until it has moved: the
+ * analog filter keeps its setting while an edit page is open.
  *
  * The voices are in lxr.c (GPL-3.0-only, ported from the LXR-02 firmware), so this
  * example as a whole is GPL-3.0-only: see NOTICE.md. */
@@ -100,7 +104,15 @@ static void render(int16_t *out, int n) {
 }
 
 /* ---- editing ---- */
-static int page_of[TRACKS];
+/* The edit page's category (a button) and the page open in each category. Both are kept
+ * across voices, so another voice opens on the same kind of page. */
+static int cat = LXR_CAT_OSC, cat_page[LXR_CATS];
+
+static int edit_index(int track) {
+    int n = lxr_page_count(track, cat), k = cat_page[cat];
+    return k < n ? k : n - 1;
+}
+static const lxr_page_t *edit_page(int track) { return lxr_page(track, cat, edit_index(track)); }
 
 static void clear_track(int track) {
     for (int s = 0; s < STEPS; s++) pat[pattern][track][s] = 0;
@@ -168,12 +180,12 @@ static void draw(int sel, uint16_t touching) {
 }
 
 /* Edit page, laid out as the controls lie around the display: SELECT, which turns the
- * pages, on the left; the cutoff knob (setting a) in the middle; the resonance knob
+ * category's pages (a dot each), on the left; the cutoff knob (setting a) in the middle; the resonance knob
  * (setting b) on the right. Under each setting a bar up to its value; while a knob waits
  * to be moved, a tick through the bar shows where it points. */
 static void draw_edit(int track, uint16_t touching) {
-    int page = page_of[track], pages = lxr_page_count(track);
-    const lxr_page_t *pg = &LXR_PAGES[track][page];
+    int page = edit_index(track), pages = lxr_page_count(track, cat);
+    const lxr_page_t *pg = edit_page(track);
     jt_oled_text(0, 0, SHORT[track]);
     jt_oled_text(0, 8, pg->name);
     for (int i = 0; i < pages; i++) block(i * 3, i == page ? 16 : 17, 2, i == page ? 3 : 1);
@@ -260,16 +272,6 @@ static void boot_screen(void) {
     jt_oled_text(0, 12, "LXR-02 VOICES");
     jt_oled_text(0, 23, "MODIFIED  GPL-3");
     jt_oled_flush();
-}
-
-/* Change the voice being edited; the new one opens on the same page, so switching voices
- * compares like with like (every voice has TUNE, OSC, AMP ... at the same place). */
-static void edit_voice(int *edit, int voice) {
-    if (*edit >= 0) {
-        int n = lxr_page_count(voice), pg = page_of[*edit];
-        page_of[voice] = pg < n ? pg : n - 1;
-    }
-    *edit = voice;
 }
 
 /* SELECT: up; held first, as shift (a tap if nothing follows); pressed while a voice was
@@ -359,8 +361,9 @@ int main(void) {
         if (shift && t - select_since > 250) info_until = t + 200;   /* tempo, swing, pattern */
 
         /* voice buttons. Held SELECT: mute. Main page: a press selects the voice; a tap on
-         * the voice already selected opens its edit page. Edit page: a tap edits that voice.
-         * Taps count on release, so holding a voice to play it or clear it opens nothing. */
+         * the voice already selected opens its edit page. Edit page: a tap opens the
+         * category printed on the button (LFO has none yet). Taps count on release, so
+         * holding a button to play or clear its voice changes nothing else. */
         if (!escape)
             for (int i = 0; i < TRACKS; i++) {
                 uint8_t b = (uint8_t)(1u << i);
@@ -376,7 +379,7 @@ int main(void) {
                     }
                 }
                 if ((released & b) && !(voice_used & b)) {
-                    if (edit >= 0) edit_voice(&edit, i);
+                    if (edit >= 0) { if (lxr_page_count(edit, i) > 0) cat = i; }
                     else if (was_sel & b) edit = i;
                 }
             }
@@ -405,8 +408,8 @@ int main(void) {
             } else if (select_mode == SEL_ON_VOICE || select_mode == SEL_USED) {
                 /* SELECT pressed on a voice: turning it does nothing */
             } else if (edit >= 0) {
-                int n = lxr_page_count(edit), pg = page_of[edit] + steps;
-                page_of[edit] = pg < 0 ? 0 : pg >= n ? n - 1 : pg;
+                int n = lxr_page_count(edit, cat), pg = edit_index(edit) + steps;
+                cat_page[cat] = pg < 0 ? 0 : pg >= n ? n - 1 : pg;
             } else if (voice < 0) {
                 bpm += steps;
                 bpm = bpm < 60 ? 60 : bpm > 200 ? 200 : bpm;
@@ -438,7 +441,7 @@ int main(void) {
         edited &= stable;
 
         /* knobs: the analog filter, or the edit page's two settings */
-        int job = edit >= 0 ? edit * 32 + page_of[edit] : -1;
+        int job = edit >= 0 ? edit * 64 + cat * 8 + edit_index(edit) : -1;
         for (int i = 0; i < 2; i++) {
             knob[i].raw = jt_pot(i ? JT_ADC_RESONANCE : JT_ADC_CUTOFF);
             if (job != last_job) { knob[i].anchor = knob[i].raw; knob[i].owns = false; }
@@ -446,7 +449,7 @@ int main(void) {
             if (!knob[i].owns && (d > 90 || d < -90)) knob[i].owns = true;
             if (!knob[i].owns) continue;
             if (edit >= 0) {
-                const lxr_page_t *pg = &LXR_PAGES[edit][page_of[edit]];
+                const lxr_page_t *pg = edit_page(edit);
                 int prm = i ? pg->b : pg->a;
                 if (prm >= 0) {
                     int val = knob_value(i, lxr_param_max(prm));
@@ -459,14 +462,15 @@ int main(void) {
         last_job = job;
         jt_filter((uint16_t)(filter[0] * 1000.0f), (uint16_t)(filter[1] * 1000.0f));
 
-        /* lights: a voice's button flashes when it plays. Main page: the selected voice's is
-         * lit and goes dark when it plays. Edit page: the edited voice's stays lit. */
+        /* lights. Main page: a voice's button flashes when it plays; the selected voice's is
+         * lit and goes dark when it plays. Edit page: the open category's button is lit. */
         uint8_t f = fired, want = 0;
         fired = 0;
         for (int i = 0; i < TRACKS; i++) {
             if (f >> i & 1) led_until[i] = t + 60;
             bool flash = t < led_until[i];
-            if (i == edit || (edit < 0 && i == sel ? !flash : flash)) want |= (uint8_t)(1u << i);
+            bool on = edit >= 0 ? i == cat : i == sel ? !flash : flash;
+            if (on) want |= (uint8_t)(1u << i);
         }
         if (want != leds) { leds = want; jt_leds(leds); }
 

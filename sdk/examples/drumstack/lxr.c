@@ -459,15 +459,15 @@ void lxr_trigger(int voice, int velocity, int open) {
 /* ---------------------------------------------------------------- settings */
 /* At most 5 letters: the edit page has three columns of 40 pixels */
 const char *const LXR_PARAM_NAME[LXR_PARAMS] = {
-    [P_COARSE] = "TUNE", [P_FINE] = "FINE", [P_WAVE] = "WAVE", [P_WAVE2] = "WAVE2",
-    [P_WAVE3] = "WAVE3", [P_FMAMT] = "FMAMT", [P_FMFREQ] = "FMTUN", [P_MIXMOD] = "MODE",
+    [P_COARSE] = "PITCH", [P_FINE] = "FINE", [P_WAVE] = "WAVE", [P_WAVE2] = "WAVE2",
+    [P_WAVE3] = "WAVE3", [P_FMAMT] = "AMNT", [P_FMFREQ] = "PITCH", [P_MIXMOD] = "MODE",
     [P_MODF1] = "M1TUN", [P_MODF2] = "M2TUN", [P_MODG1] = "M1AMT", [P_MODG2] = "M2AMT",
     [P_NOISEF] = "NOISE", [P_MIX] = "MIX", [P_PWM] = "PWM",
-    [P_PDECAY] = "PDEC", [P_PAMT] = "PAMT", [P_PSLOPE] = "PSLOP",
+    [P_PDECAY] = "DECAY", [P_PAMT] = "AMNT", [P_PSLOPE] = "SLOPE",
     [P_ATTACK] = "ATTCK", [P_DECAY] = "DECAY", [P_DECAY_OPEN] = "OPEN", [P_VSLOPE] = "SLOPE",
     [P_REPEAT] = "REPT", [P_FFREQ] = "CUT", [P_RESO] = "RESO", [P_FTYPE] = "TYPE",
     [P_FDRIVE] = "DRIVE", [P_DIST] = "DIST", [P_VOL] = "VOL",
-    [P_TWAVE] = "CLICK", [P_TVOL] = "CVOL", [P_TFREQ] = "CTUNE", [P_VELO] = "VELO",
+    [P_TWAVE] = "TYPE", [P_TVOL] = "LEVEL", [P_TFREQ] = "TUNE", [P_VELO] = "VELO",
 };
 
 uint8_t lxr_param_max(int p) {
@@ -496,29 +496,43 @@ const char *lxr_value_name(int p, int v) {
     }
 }
 
-/* 12 pages per voice. TUNE, OSC, AMP, CURVE, FILT, CLICK, LEVEL and OUT are at the same
- * place for every voice, so changing voice keeps the same kind of page; 3 to 5 differ. */
-#define SHARED_TOP {"TUNE", P_COARSE, P_FINE}, {"OSC", P_WAVE, P_PWM}
-#define SHARED_END {"FILT", P_FFREQ, P_RESO}, {"FILT", P_FTYPE, P_FDRIVE}, \
-    {"CLICK", P_TWAVE, P_TFREQ}, {"LEVEL", P_TVOL, P_VOL}, {"OUT", P_DIST, P_VELO}, {0, -1, -1}
+/* Pages in categories named after the JT-4000's buttons, in the buttons' order. Each
+ * category holds the same kinds of page for every voice, so the edit page opens a new
+ * voice on the same kind of page. */
+#define TUNE_OSC {LXR_CAT_OSC, "TUNE", P_COARSE, P_FINE}, {LXR_CAT_OSC, "OSC", P_WAVE, P_PWM}
+#define FM_3 {LXR_CAT_OSC, "FM", P_WAVE2, P_WAVE3}, {LXR_CAT_OSC, "FM", P_MODF1, P_MODF2}, \
+    {LXR_CAT_OSC, "FM", P_MODG1, P_MODG2}
+#define FILTER {LXR_CAT_FILTER, "FILT", P_FFREQ, P_RESO}, {LXR_CAT_FILTER, "FILT", P_FTYPE, P_FDRIVE}
+#define REST {LXR_CAT_ARP, "CLICK", P_TWAVE, P_TFREQ}, {LXR_CAT_ARP, "CLICK", P_TVOL, -1}, \
+    {LXR_CAT_SETTINGS, "LEVEL", P_VOL, P_VELO}, {LXR_CAT_SETTINGS, "FX", P_DIST, -1}, {0, 0, -1, -1}
+/* AMP: two pages of the amp envelope, then (drums, snare) two of the pitch envelope. On
+ * every page the knobs keep their jobs: cutoff the attack or amount, resonance the decay;
+ * the second page's cutoff the slope. */
+#define PITCH_ENV {LXR_CAT_AMP, "PITCH", P_PAMT, P_PDECAY}, {LXR_CAT_AMP, "PITCH", P_PSLOPE, -1}
 static const lxr_page_t PAGES_DRUM[] = {
-    SHARED_TOP, {"PITCH", P_PDECAY, P_PAMT}, {"FM", P_FMAMT, P_FMFREQ}, {"FM", P_MIXMOD, P_WAVE2},
-    {"AMP", P_ATTACK, P_DECAY}, {"CURVE", P_VSLOPE, P_PSLOPE}, SHARED_END};
+    TUNE_OSC, {LXR_CAT_OSC, "FM", P_FMAMT, P_FMFREQ}, {LXR_CAT_OSC, "FM", P_MIXMOD, P_WAVE2}, FILTER,
+    {LXR_CAT_AMP, "AMP", P_ATTACK, P_DECAY}, {LXR_CAT_AMP, "AMP", P_VSLOPE, -1}, PITCH_ENV, REST};
 static const lxr_page_t PAGES_SNARE[] = {
-    SHARED_TOP, {"NOISE", P_NOISEF, P_MIX}, {"PITCH", P_PDECAY, P_PAMT}, {"ROLL", P_REPEAT, -1},
-    {"AMP", P_ATTACK, P_DECAY}, {"CURVE", P_VSLOPE, P_PSLOPE}, SHARED_END};
+    TUNE_OSC, {LXR_CAT_OSC, "NOISE", P_NOISEF, P_MIX}, FILTER,
+    {LXR_CAT_AMP, "AMP", P_ATTACK, P_DECAY}, {LXR_CAT_AMP, "AMP", P_VSLOPE, P_REPEAT}, PITCH_ENV, REST};
 static const lxr_page_t PAGES_CYMBAL[] = {
-    SHARED_TOP, {"MOD", P_WAVE2, P_WAVE3}, {"MOD", P_MODF1, P_MODF2}, {"MOD", P_MODG1, P_MODG2},
-    {"AMP", P_ATTACK, P_DECAY}, {"CURVE", P_VSLOPE, P_REPEAT}, SHARED_END};
+    TUNE_OSC, FM_3, FILTER,
+    {LXR_CAT_AMP, "AMP", P_ATTACK, P_DECAY}, {LXR_CAT_AMP, "AMP", P_VSLOPE, P_REPEAT}, REST};
 static const lxr_page_t PAGES_HAT[] = {
-    SHARED_TOP, {"MOD", P_WAVE2, P_WAVE3}, {"MOD", P_MODF1, P_MODF2}, {"MOD", P_MODG1, P_MODG2},
-    {"AMP", P_DECAY, P_DECAY_OPEN}, {"CURVE", P_VSLOPE, P_ATTACK}, SHARED_END};
-const lxr_page_t *const LXR_PAGES[LXR_VOICES] = {PAGES_DRUM, PAGES_DRUM, PAGES_DRUM, PAGES_SNARE, PAGES_CYMBAL, PAGES_HAT};
+    TUNE_OSC, FM_3, FILTER,
+    {LXR_CAT_AMP, "AMP", P_ATTACK, P_DECAY}, {LXR_CAT_AMP, "AMP", P_VSLOPE, P_DECAY_OPEN}, REST};
+static const lxr_page_t *const PAGES[LXR_VOICES] = {PAGES_DRUM, PAGES_DRUM, PAGES_DRUM, PAGES_SNARE, PAGES_CYMBAL, PAGES_HAT};
 
-int lxr_page_count(int voice) {
+int lxr_page_count(int voice, int cat) {
     int n = 0;
-    while (LXR_PAGES[voice][n].name) n++;
+    for (const lxr_page_t *p = PAGES[voice]; p->name; p++) n += p->cat == cat;
     return n;
+}
+
+const lxr_page_t *lxr_page(int voice, int cat, int k) {
+    for (const lxr_page_t *p = PAGES[voice]; p->name; p++)
+        if (p->cat == cat && k-- == 0) return p;
+    return 0;
 }
 
 uint8_t lxr_get(int voice, int p) { return kit[voice][p]; }
