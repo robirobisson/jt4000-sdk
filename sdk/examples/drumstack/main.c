@@ -1,20 +1,27 @@
 /* drumstack: a six-voice drum machine with the LXR-02's drum voices. The 16 touch keys
- * are the 16 steps of a bar; six buttons are the six voices.
+ * are the 16 steps of a bar; six buttons are the six voices: DRUM 1 (OSC), DRUM 2 (LFO),
+ * DRUM 3 (FILTER), SNARE (AMP), CYMBAL (ARP), HAT (SETTINGS).
  *
- *   voices (buttons)   DRUM 1 (OSC), DRUM 2 (LFO), DRUM 3 (FILTER), SNARE (AMP),
- *                      CYMBAL (ARP), HAT (SETTINGS)
- *   voice button       tap: show that voice's steps on the keys
- *   touch a key        add a step, or remove the one that is there
- *   hold a step and    turn SELECT: its level (soft, normal, accent; hat: soft, closed, open)
- *   knobs              the analog filter over everything: cutoff, resonance
- *   hold a voice and   turn SELECT: the page of settings (12 pages of two)
- *                      turn a knob: the page's two settings, LXR values 0..127
- *                      touch a key: play the voice (lower keys softer; hat: top 4 keys open)
- *                      hold SELECT for a second: clear the voice's steps (the display counts down)
- *   SELECT             tap: play / stop.   Turn: tempo.
- *   hold SELECT and    touch a key: go to that pattern at the end of the bar
- *                      press a voice button: mute / unmute it
- *                      turn: swing
+ * Two pages. The main page shows all six voices; the edit page shows one voice's settings.
+ *
+ *                            main page                     edit page
+ *   tap a voice button       select it (its steps on the   edit that voice
+ *                            keys); tap it again: edit it
+ *   tap SELECT               play / stop                   back to the main page
+ *   turn SELECT              tempo                         page (12 pages of two settings)
+ *   knobs                    analog filter: cutoff, reso   the page's two settings, 0..127
+ *   touch a key              add a step, or remove it      the same, for the edited voice
+ *   hold a key + turn SELECT the step's level (soft, normal, accent; hat: soft, closed, open)
+ *   hold SELECT + voice      mute / unmute it (both pages)
+ *   hold SELECT + turn       swing (both)
+ *   hold SELECT + key        go to that pattern at the end of the bar (both)
+ *   hold voice + key         play the voice (lower keys softer; hat: top 4 keys open) (both)
+ *   hold voice + hold SELECT clear its steps after a second; the display counts down (both)
+ *
+ * Lights: a voice's button flashes when it plays. On the main page the selected voice's is
+ * lit and goes dark when it plays; on the edit page the edited voice's stays lit.
+ * A knob does nothing after a change of page or voice until it has moved: the analog
+ * filter keeps its setting while an edit page is open.
  *
  * The voices are in lxr.c (GPL-3.0-only, ported from the LXR-02 firmware), so this
  * example as a whole is GPL-3.0-only: see NOTICE.md. */
@@ -99,6 +106,15 @@ static void clear_track(int track) {
     for (int s = 0; s < STEPS; s++) pat[pattern][track][s] = 0;
 }
 
+/* The knobs: after a change of job (filter, or an edit page) each waits until it has moved
+ * about 90 of 4095 from where it stood, so values do not jump. */
+static struct { int anchor, raw; bool owns; } knob[2] = {{0, 0, true}, {0, 0, true}};
+
+static int knob_value(int i, int max) {
+    float v = knob[i].raw >= 4000 ? 1.0f : (float)knob[i].raw * (1.0f / 4000.0f);
+    return (int)(v * (float)max + 0.5f);
+}
+
 /* ---- display ---- */
 static void block(int x, int y, int w, int h) {
     for (int j = y; j < y + h; j++)
@@ -118,15 +134,29 @@ static char *copy(char *p, const char *s) {
     while (*s) *p++ = *s++;
     return p;
 }
-static void text_right(int y, const char *s) {
+static int length(const char *s) {
     int n = 0;
     while (s[n]) n++;
-    jt_oled_text(JT_OLED_W - 8 * n, y, s);
+    return n;
 }
 
 static const char *const NAMES[TRACKS] = {"DRUM 1", "DRUM 2", "DRUM 3", "SNARE", "CYMBAL", "HAT"};
+static const char *const SHORT[TRACKS] = {"DRUM1", "DRUM2", "DRUM3", "SNARE", "CYMBL", "HIHAT"};
 
-/* Top: all six voices, a row each. Bottom: the selected voice, a box per step. */
+/* The bottom of both pages: a box per step of one voice, filled up to its level, a line
+ * over the key being touched, and the step playing marked above. */
+static void draw_steps(int track, uint16_t touching, int play_y, int play_h) {
+    if (playing && seq.step >= 0) block(seq.step * 8 + 1, play_y, 6, play_h);
+    for (int s = 0; s < STEPS; s++) {
+        uint8_t v = pat[pattern][track][s];
+        int x = s * 8;
+        frame(x, 21, 7, 11);
+        if (v) block(x + 1, 31 - 3 * (v & 3), 5, 3 * (v & 3));
+        if (touching >> (15 - s) & 1) block(x, 20, 7, 1);
+    }
+}
+
+/* Main page. Top: all six voices, a row each. Bottom: the selected voice. */
 static void draw(int sel, uint16_t touching) {
     for (int t = 0; t < TRACKS; t++)
         for (int s = 0; s < STEPS; s++) {
@@ -134,14 +164,41 @@ static void draw(int sel, uint16_t touching) {
             if (v) block(s * 8 + 1, t * 3, 6, mute >> t & 1 ? 1 : 2);
             else if (t == sel) jt_oled_pixel(s * 8 + 4, t * 3, true);
         }
-    if (playing && seq.step >= 0) block(seq.step * 8 + 1, 18, 6, 2);
-    for (int s = 0; s < STEPS; s++) {
-        uint8_t v = pat[pattern][sel][s];
-        int x = s * 8;
-        frame(x, 21, 7, 11);
-        if (v) block(x + 1, 31 - 3 * (v & 3), 5, 3 * (v & 3));
-        if (touching >> (15 - s) & 1) block(x, 20, 7, 1);
+    draw_steps(sel, touching, 18, 2);
+}
+
+/* Edit page, laid out as the controls lie around the display: SELECT, which turns the
+ * pages, on the left; the cutoff knob (setting a) in the middle; the resonance knob
+ * (setting b) on the right. Under each setting a bar up to its value; while a knob waits
+ * to be moved, a tick through the bar shows where it points. */
+static void draw_edit(int track, uint16_t touching) {
+    int page = page_of[track], pages = lxr_page_count(track);
+    const lxr_page_t *pg = &LXR_PAGES[track][page];
+    jt_oled_text(0, 0, SHORT[track]);
+    jt_oled_text(0, 8, pg->name);
+    for (int i = 0; i < pages; i++) block(i * 3, i == page ? 16 : 17, 2, i == page ? 3 : 1);
+    for (int y = 0; y < 16; y += 2) {
+        jt_oled_pixel(41, y, true);
+        jt_oled_pixel(85, y, true);
     }
+    for (int i = 0; i < 2; i++) {
+        int prm = i ? pg->b : pg->a, x = 44 + 44 * i;
+        if (prm < 0) continue;
+        int v = lxr_get(track, prm), mx = lxr_param_max(prm);
+        char num[4];
+        *number(num, v) = 0;
+        const char *shown = lxr_value_name(prm, v);
+        if (!shown) shown = num;
+        jt_oled_text(x, 0, LXR_PARAM_NAME[prm]);
+        jt_oled_text(x + 40 - 8 * length(shown), 8, shown);
+        block(x, 17, 40, 1);
+        block(x, 16, 1 + v * 39 / mx, 2);
+        if (!knob[i].owns) {
+            int k = x + knob_value(i, mx) * 39 / mx;
+            for (int y = 16; y <= 18; y++) jt_oled_pixel(k, y, !jt_oled_get(k, y));
+        }
+    }
+    draw_steps(track, touching, 19, 1);   /* the playhead under the marks, which reach y 18 */
 }
 
 static void draw_info(int bpm) {
@@ -162,10 +219,11 @@ static void draw_info(int bpm) {
     }
 }
 
+/* Holding a voice and SELECT for CLEAR_MS clears the voice's steps */
 #define CLEAR_MS 1000
 
 /* Clearing a voice: "CLEAR SNARE?" and a bar that empties while SELECT stays down. */
-static void draw_clear(int track, int held_ms, bool done) {
+static void draw_clear(int track, int left_ms, bool done) {
     char line[17], *p = copy(line, done ? NAMES[track] : "CLEAR ");
     p = copy(p, done ? " CLEARED" : NAMES[track]);
     if (!done) *p++ = '?';
@@ -174,30 +232,7 @@ static void draw_clear(int track, int held_ms, bool done) {
     if (done) return;
     jt_oled_text(20, 13, "KEEP HOLDING");
     frame(0, 24, JT_OLED_W, 8);
-    block(2, 26, (JT_OLED_W - 4) * (CLEAR_MS - held_ms) / CLEAR_MS, 4);
-}
-
-/* While a voice button is held: the voice, the page, and the page's two settings,
- * the upper one on the cutoff knob, the lower one on the resonance knob. */
-static void draw_page(int track) {
-    char line[17], *p;
-    int page = page_of[track];
-    jt_oled_text(0, 0, NAMES[track]);
-    p = number(line, page + 1);
-    *p++ = '/';
-    p = number(p, lxr_page_count(track));
-    *p = 0;
-    text_right(0, line);
-    for (int i = 0; i < 2; i++) {
-        int prm = LXR_PAGES[track][2 * page + i], y = 10 + 11 * i;
-        if (prm < 0) continue;
-        int v = lxr_get(track, prm), mx = lxr_param_max(prm);
-        const char *name = lxr_value_name(prm, v);
-        jt_oled_text(0, y, LXR_PARAM_NAME[prm]);
-        if (name) text_right(y, name);
-        else { p = number(line, v); *p = 0; text_right(y, line); }
-        block(0, y + 8, 1 + v * (JT_OLED_W - 1) / mx, 1);
-    }
+    block(2, 26, (JT_OLED_W - 4) * left_ms / CLEAR_MS, 4);
 }
 
 /* bit n = voice button n, bit 6 = SELECT pressed; debounced as in examples/speak */
@@ -227,18 +262,32 @@ static void boot_screen(void) {
     jt_oled_flush();
 }
 
+/* Change the voice being edited; the new one opens on the same page, so switching voices
+ * compares like with like (every voice has TUNE, OSC, AMP ... at the same place). */
+static void edit_voice(int *edit, int voice) {
+    if (*edit >= 0) {
+        int n = lxr_page_count(voice), pg = page_of[*edit];
+        page_of[voice] = pg < n ? pg : n - 1;
+    }
+    *edit = voice;
+}
+
+/* SELECT: up; held first, as shift (a tap if nothing follows); pressed while a voice was
+ * held (clear); or used up until it is let go */
+enum { SEL_UP, SEL_SHIFT, SEL_ON_VOICE, SEL_USED };
+
 int main(void) {
-    int sel = LXR_DRUM1, bpm = 126, quiet = 0, last_mod = -1, last_page = -1;
-    int anchor[2], owns[2] = {1, 1};        /* at power-on the knobs are the filter, as they stand */
+    int sel = LXR_DRUM1, edit = -1, bpm = 126, quiet = 0, last_job = -1;
     float filter[2] = {1.0f, 0.0f};
     uint16_t last_bits = 0, stable = 0, touched = 0, made = 0, edited = 0;
     uint8_t held = 0, leds = 0xFF, fresh = 2;
+    uint8_t voice_used = 0;                 /* voice buttons held in a combination: no tap on release */
+    uint8_t was_sel = 0;                    /* voice buttons that were the selected voice when pressed */
     uint32_t led_until[TRACKS] = {0}, info_until = 0, select_since = 0;
-    int select_mode = 0;                    /* 0 up, 1 held as shift (a tap if nothing follows), 2 used up */
+    int select_mode = SEL_UP, on_voice = -1;
     bool shift_acted = false;
-    uint8_t as_mute = 0;
-    int clearing = -1, cleared = -1;        /* the voice being counted down, and the one just cleared */
-    uint32_t clear_since = 0, cleared_until = 0;
+    int cleared = -1;
+    uint32_t cleared_until = 0;
     int32_t enc_last;
 
     jt_init();
@@ -250,15 +299,17 @@ int main(void) {
 
     for (int i = 0; i < 150; i++) { held = buttons(); jt_delay_ms(8); }   /* boot screen, 1.2 s */
     enc_last = jt_encoder();
-    anchor[0] = jt_pot(JT_ADC_CUTOFF);
-    anchor[1] = jt_pot(JT_ADC_RESONANCE);
+    for (int i = 0; i < 2; i++) knob[i].anchor = knob[i].raw = jt_pot(i ? JT_ADC_RESONANCE : JT_ADC_CUTOFF);
 
     for (;;) {
         jt_delay_ms(8);
         uint32_t t = audio_blocks * 2;
         uint8_t now = buttons(), pressed = (uint8_t)(now & ~held), released = (uint8_t)(held & ~now);
         held = now;
-        bool escape = (now & 1) && (now & 32);
+        bool escape = (now & 1) && (now & 32);  /* OSC + SETTINGS: the update-mode combination */
+        int voice = -1;                         /* the lowest voice button held */
+        for (int i = TRACKS - 1; i >= 0; i--)
+            if (now >> i & 1) voice = i;
 
         /* keyboard: two agreeing readings to change, a few empty ones to let go */
         uint16_t bits = jt_keyboard();
@@ -268,75 +319,95 @@ int main(void) {
         uint16_t down = (uint16_t)(stable & ~touched), up = (uint16_t)(touched & ~stable);
         touched = stable;
 
-        /* A held voice button turns the knobs and SELECT into that voice's. Held SELECT is
-         * a shift key; a voice button pressed during it is a mute, not a hold. */
-        bool shift = select_mode == 1 && (now & 64);
-        if (!escape)
-            for (int i = 0; i < TRACKS; i++)
-                if (pressed >> i & 1) {
-                    if (shift) { mute ^= (uint8_t)(1u << i); as_mute |= (uint8_t)(1u << i); shift_acted = true; info_until = t + 900; }
-                    else sel = i;
-                }
-        as_mute &= now;
-        int mod = -1;
-        for (int i = TRACKS - 1; i >= 0; i--)
-            if ((now >> i & 1) && !(as_mute >> i & 1) && !escape) mod = i;
-
+        /* SELECT pressed: after a voice button, it acts on that voice; first, it is a shift */
         if (pressed & 64) {
-            select_mode = 2;                                /* used up, unless nothing else is held */
-            if (mod >= 0) {                                 /* a voice held: start the countdown to clear it */
-                clearing = mod;
-                clear_since = t;
+            if (voice >= 0 && !escape) {
+                select_mode = SEL_ON_VOICE;
+                on_voice = voice;
+                select_since = t;
+                voice_used |= (uint8_t)(1u << voice);
             } else if (!stable) {
-                select_mode = 1;
+                select_mode = SEL_SHIFT;
                 select_since = t;
                 shift_acted = false;
+            } else {
+                select_mode = SEL_USED;
             }
         }
-        if (released & 64) {
-            if (select_mode == 1 && !shift_acted && t - select_since < 500) {
-                playing = !playing;
-                if (playing) { seq.step = -1; seq.left = 0.0f; }
+        if (released & 64) {                                /* a tap: leave edit, or play / stop */
+            if (select_mode == SEL_SHIFT && !shift_acted && t - select_since < 500) {
+                if (edit >= 0) { sel = edit; edit = -1; }
+                else {
+                    playing = !playing;
+                    if (playing) { seq.step = -1; seq.left = 0.0f; }
+                }
             }
-            select_mode = 0;
+            select_mode = SEL_UP;
         }
-        shift = select_mode == 1 && (now & 64);
-        if (shift && t - select_since > 250) info_until = t + 200;
-
-        /* clearing a voice: SELECT has to stay down for a second, with the voice still held */
-        if (clearing >= 0) {
-            if (!(now & 64) || mod != clearing) clearing = -1;
-            else if (t - clear_since >= CLEAR_MS) {
-                clear_track(clearing);
-                cleared = clearing;
+        /* voice + SELECT held: clear the voice's steps after CLEAR_MS; letting go of the
+         * voice first cancels */
+        if (select_mode == SEL_ON_VOICE) {
+            if (!(now >> on_voice & 1)) select_mode = SEL_USED;
+            else if (t - select_since >= CLEAR_MS) {
+                clear_track(on_voice);
+                cleared = on_voice;
                 cleared_until = t + 800;
-                clearing = -1;
+                select_mode = SEL_USED;
             }
         }
+        bool shift = select_mode == SEL_SHIFT && (now & 64);
+        if (shift && t - select_since > 250) info_until = t + 200;   /* tempo, swing, pattern */
+
+        /* voice buttons. Held SELECT: mute. Main page: a press selects the voice; a tap on
+         * the voice already selected opens its edit page. Edit page: a tap edits that voice.
+         * Taps count on release, so holding a voice to play it or clear it opens nothing. */
+        if (!escape)
+            for (int i = 0; i < TRACKS; i++) {
+                uint8_t b = (uint8_t)(1u << i);
+                if (pressed & b) {
+                    if (shift) {
+                        mute ^= b;
+                        shift_acted = true;
+                        info_until = t + 900;
+                        voice_used |= b;
+                    } else if (edit < 0) {
+                        was_sel = (uint8_t)(sel == i ? was_sel | b : was_sel & ~b);
+                        sel = i;
+                    }
+                }
+                if ((released & b) && !(voice_used & b)) {
+                    if (edit >= 0) edit_voice(&edit, i);
+                    else if (was_sel & b) edit = i;
+                }
+            }
+        voice_used &= now;
 
         /* SELECT turn: one click is 8 counts */
+        int track = edit >= 0 ? edit : sel;
         int steps = (jt_encoder() - enc_last) / 8;
         if (steps) {
             enc_last += steps * 8;
-            if (stable && !shift && mod < 0) {              /* held steps: their level */
+            if (stable && !shift && voice < 0) {             /* held steps: their level */
                 for (int s = 0; s < STEPS; s++) {
-                    uint8_t v = pat[pattern][sel][s];
+                    uint8_t v = pat[pattern][track][s];
                     if (!(stable >> (15 - s) & 1) || !v) continue;
                     int lv = v + steps;
                     v = (uint8_t)(lv < 1 ? 1 : lv > 3 ? 3 : lv);
-                    pat[pattern][sel][s] = v;
+                    pat[pattern][track][s] = v;
                     fresh = v;
                 }
                 edited |= stable;
-            } else if (mod >= 0) {                          /* a voice held: its page of settings */
-                int n = lxr_page_count(mod), pg = page_of[mod] + steps;
-                page_of[mod] = pg < 0 ? 0 : pg >= n ? n - 1 : pg;
             } else if (shift) {
                 float w = swing + 0.025f * (float)steps;
                 swing = w < 0.0f ? 0.0f : w > 0.4f ? 0.4f : w;
                 shift_acted = true;
                 info_until = t + 900;
-            } else {
+            } else if (select_mode == SEL_ON_VOICE || select_mode == SEL_USED) {
+                /* SELECT pressed on a voice: turning it does nothing */
+            } else if (edit >= 0) {
+                int n = lxr_page_count(edit), pg = page_of[edit] + steps;
+                page_of[edit] = pg < 0 ? 0 : pg >= n ? n - 1 : pg;
+            } else if (voice < 0) {
                 bpm += steps;
                 bpm = bpm < 60 ? 60 : bpm > 200 ? 200 : bpm;
                 step_samples = SR * 15.0f / (float)bpm;
@@ -349,60 +420,62 @@ int main(void) {
             int k = jt_keyboard_lowest(down);
             if (k >= 0) { queued = k; shift_acted = true; info_until = t + 900; }
             edited |= stable;                               /* letting go must not remove a step */
-        } else if (mod >= 0) {
+        } else if (voice >= 0 && !escape) {
             int k = jt_keyboard_lowest(down);
-            if (k >= 0) audition[mod] = (uint8_t)(mod == LXR_HAT ? (k >= 12 ? 3 : k >= 6 ? 2 : 1) : 1 + k * 3 / 16);
+            if (k >= 0) {
+                audition[voice] = (uint8_t)(voice == LXR_HAT ? (k >= 12 ? 3 : k >= 6 ? 2 : 1) : 1 + k * 3 / 16);
+                voice_used |= (uint8_t)(1u << voice);
+            }
             edited |= stable;
         } else {
             for (int s = 0; s < STEPS; s++) {
                 uint16_t b = JT_KEYBOARD_BIT(s);
-                if ((down & b) && !pat[pattern][sel][s]) { pat[pattern][sel][s] = fresh; made |= b; }
-                if ((up & b) && !(made & b) && !(edited & b) && pat[pattern][sel][s]) pat[pattern][sel][s] = 0;
+                if ((down & b) && !pat[pattern][track][s]) { pat[pattern][track][s] = fresh; made |= b; }
+                if ((up & b) && !(made & b) && !(edited & b) && pat[pattern][track][s]) pat[pattern][track][s] = 0;
             }
         }
         made &= stable;
         edited &= stable;
 
-        /* knobs: the analog filter, or the held voice's two settings; each waits until moved */
-        int page = mod >= 0 ? page_of[mod] : -1;
-        if (mod != last_mod || page != last_page) {
-            last_mod = mod;
-            last_page = page;
-            anchor[0] = jt_pot(JT_ADC_CUTOFF);
-            anchor[1] = jt_pot(JT_ADC_RESONANCE);
-            owns[0] = owns[1] = 0;
-        }
+        /* knobs: the analog filter, or the edit page's two settings */
+        int job = edit >= 0 ? edit * 32 + page_of[edit] : -1;
         for (int i = 0; i < 2; i++) {
-            int raw = jt_pot(i == 0 ? JT_ADC_CUTOFF : JT_ADC_RESONANCE), d = raw - anchor[i];
-            if (!owns[i] && (d > 90 || d < -90)) owns[i] = 1;
-            if (!owns[i]) continue;
-            float v = raw >= 4000 ? 1.0f : (float)raw * (1.0f / 4000.0f);
-            if (mod >= 0) {
-                int prm = LXR_PAGES[mod][2 * page + i];
+            knob[i].raw = jt_pot(i ? JT_ADC_RESONANCE : JT_ADC_CUTOFF);
+            if (job != last_job) { knob[i].anchor = knob[i].raw; knob[i].owns = false; }
+            int d = knob[i].raw - knob[i].anchor;
+            if (!knob[i].owns && (d > 90 || d < -90)) knob[i].owns = true;
+            if (!knob[i].owns) continue;
+            if (edit >= 0) {
+                const lxr_page_t *pg = &LXR_PAGES[edit][page_of[edit]];
+                int prm = i ? pg->b : pg->a;
                 if (prm >= 0) {
-                    int mx = lxr_param_max(prm), val = (int)(v * (float)mx + 0.5f);
-                    if (val != lxr_get(mod, prm)) lxr_set(mod, prm, val);
+                    int val = knob_value(i, lxr_param_max(prm));
+                    if (val != lxr_get(edit, prm)) lxr_set(edit, prm, val);
                 }
             } else {
-                filter[i] = v;
+                filter[i] = knob[i].raw >= 4000 ? 1.0f : (float)knob[i].raw * (1.0f / 4000.0f);
             }
         }
+        last_job = job;
         jt_filter((uint16_t)(filter[0] * 1000.0f), (uint16_t)(filter[1] * 1000.0f));
 
-        /* lights: each voice's button flashes when it plays */
+        /* lights: a voice's button flashes when it plays. Main page: the selected voice's is
+         * lit and goes dark when it plays. Edit page: the edited voice's stays lit. */
         uint8_t f = fired, want = 0;
         fired = 0;
         for (int i = 0; i < TRACKS; i++) {
             if (f >> i & 1) led_until[i] = t + 60;
-            if (t < led_until[i]) want |= (uint8_t)(1u << i);
+            bool flash = t < led_until[i];
+            if (i == edit || (edit < 0 && i == sel ? !flash : flash)) want |= (uint8_t)(1u << i);
         }
         if (want != leds) { leds = want; jt_leds(leds); }
 
         jt_oled_clear();
-        if (clearing >= 0) draw_clear(clearing, (int)(t - clear_since), false);
+        if (select_mode == SEL_ON_VOICE)
+            draw_clear(on_voice, CLEAR_MS - (int)(t - select_since), false);
         else if (t < cleared_until) draw_clear(cleared, 0, true);
-        else if (mod >= 0) draw_page(mod);
         else if (t < info_until) draw_info(bpm);
+        else if (edit >= 0) draw_edit(edit, stable);
         else draw(sel, stable);
         jt_oled_flush();
     }

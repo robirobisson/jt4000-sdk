@@ -6,21 +6,70 @@ sequencer on the touch keys. GPL-3.0-only: see [NOTICE.md](NOTICE.md).
 
 ## Controls
 
-| Control | Does |
-|---|---|
-| **OSC**, **LFO**, **FILTER**, **AMP**, **ARP**, **SETTINGS** | tap: show DRUM 1, DRUM 2, DRUM 3, SNARE, CYMBAL or HAT on the keys |
-| touch a key | add a step, or remove the one there |
-| hold a key, turn **SELECT** | the step's level: soft, normal, accent (hat: soft, closed, open) |
-| knobs | the analog filter over the whole mix: cutoff, resonance |
-| hold a voice button, turn **SELECT** | page of settings, 12 pages of two |
-| hold a voice button, turn a knob | the page's two settings; a knob takes over once it has moved |
-| hold a voice button, touch a key | play the voice; lower keys softer, hat: the top 4 keys open |
-| hold a voice button, hold **SELECT** 1 s | clear the voice's steps (the display counts down) |
-| **SELECT** tap | play / stop |
-| turn **SELECT** | tempo |
-| hold **SELECT**, touch a key | go to that pattern at the end of the bar |
-| hold **SELECT**, press a voice button | mute / unmute the voice |
-| hold **SELECT**, turn | swing |
+Two pages: the **main page** shows all six voices; the **edit page** shows one voice's
+settings.
+
+| Control | Main page | Edit page |
+|---|---|---|
+| tap **OSC**, **LFO**, **FILTER**, **AMP**, **ARP**, **SETTINGS** | select DRUM 1, DRUM 2, DRUM 3, SNARE, CYMBAL or HAT: its steps on the keys. Tap the selected voice again: edit it | edit that voice, on the same page |
+| **SELECT** tap | play / stop | back to the main page |
+| turn **SELECT** | tempo | page, 12 pages of two settings |
+| knobs | the analog filter over the whole mix: cutoff, resonance | the page's two settings, 0..127 |
+| touch a key | add a step, or remove the one there | the same, for the voice being edited |
+| hold a key, turn **SELECT** | the step's level: soft, normal, accent (hat: soft, closed, open) | the same |
+| hold **SELECT**, press a voice button | mute / unmute the voice | the same |
+| hold **SELECT**, turn | swing | the same |
+| hold **SELECT**, touch a key | go to that pattern at the end of the bar | the same |
+| hold a voice button, touch a key | play the voice; lower keys softer, hat: the top 4 keys open | the same |
+| hold a voice button, hold **SELECT** 1 s | clear the voice's steps (the display counts down) | the same |
+
+A voice button counts as a tap when it is let go without having been used with a key or
+**SELECT**, so holding the selected voice to play it does not open its edit page.
+
+**Button lights**: a voice's button flashes when the voice plays. On the main page the
+selected voice's button is lit and goes dark when the voice plays; on the edit page the
+edited voice's button stays lit.
+
+After a change of page or voice, a knob does nothing until it has moved about 90 of 4095:
+values do not jump. While it waits, a tick through the value bar shows where the knob
+points. The analog filter keeps its setting while an edit page is open.
+
+### The edit page
+
+![drumstack's edit page: DRUM 1, PITCH page](../../../docs/assets/shots/drumstack-edit.png)
+
+The display is laid out as the controls lie around it: **SELECT**, which turns the pages,
+on the left; the cutoff knob in the middle; the resonance knob on the right.
+
+| Row | Left | Middle | Right |
+|---|---|---|---|
+| 1 | voice | cutoff knob: setting name | resonance knob: setting name |
+| 2 | page name | value | value |
+| 3 | a dot per page, the open one taller | a bar up to the value | a bar up to the value |
+| 4 | the voice's 16 steps, as on the main page | | |
+
+TUNE, OSC, AMP, CURVE, FILT, CLICK, LEVEL and OUT are at the same page for every voice, so
+changing voice keeps the same kind of page:
+
+| Page | DRUM 1-3 | SNARE | CYMBAL | HAT |
+|---|---|---|---|---|
+| 1 TUNE | TUNE, FINE | TUNE, FINE | TUNE, FINE | TUNE, FINE |
+| 2 OSC | WAVE, PWM | WAVE, PWM | WAVE, PWM | WAVE, PWM |
+| 3 | PITCH: PDEC, PAMT | NOISE: NOISE, MIX | MOD: WAVE2, WAVE3 | MOD: WAVE2, WAVE3 |
+| 4 | FM: FMAMT, FMTUN | PITCH: PDEC, PAMT | MOD: M1TUN, M2TUN | MOD: M1TUN, M2TUN |
+| 5 | FM: MODE, WAVE2 | ROLL: REPT | MOD: M1AMT, M2AMT | MOD: M1AMT, M2AMT |
+| 6 AMP | ATTCK, DECAY | ATTCK, DECAY | ATTCK, DECAY | DECAY, OPEN |
+| 7 CURVE | SLOPE, PSLOP | SLOPE, PSLOP | SLOPE, REPT | SLOPE, ATTCK |
+| 8 FILT | CUT, RESO | CUT, RESO | CUT, RESO | CUT, RESO |
+| 9 FILT | TYPE, DRIVE | TYPE, DRIVE | TYPE, DRIVE | TYPE, DRIVE |
+| 10 CLICK | CLICK, CTUNE | CLICK, CTUNE | CLICK, CTUNE | CLICK, CTUNE |
+| 11 LEVEL | CVOL, VOL | CVOL, VOL | CVOL, VOL | CVOL, VOL |
+| 12 OUT | DIST, VELO | DIST, VELO | DIST, VELO | DIST, VELO |
+
+PDEC, PAMT, PSLOP: pitch envelope decay, amount, slope. MODE: FM or MIX of the two
+oscillators. M1, M2: the cymbal's and hat's two modulating oscillators. REPT: repeats
+(snare roll, cymbal). OPEN: the open hat's decay. CLICK, CTUNE, CVOL: the transient
+sample, its pitch, its level. VELO: whether the step level sets the voice's level.
 
 Patterns 1 to 5 are factory patterns; pattern 5 plays each voice once, one after another.
 Patterns and settings are lost at power-off.

@@ -39,8 +39,10 @@ extern const char *const LXR_PARAM_NAME[LXR_PARAMS];
 uint8_t lxr_param_max(int p);
 const char *lxr_value_name(int p, int v);   /* a name for menu values (waves, filters), or 0 */
 
-/* Pages of two settings per voice (two knobs), ended by a pair of -1. */
-extern const int8_t *const LXR_PAGES[LXR_VOICES];
+/* Pages of two settings per voice: a, on the cutoff knob, and b, on the resonance knob
+ * (-1: none). A voice's list ends with a page whose name is 0. */
+typedef struct { const char *name; int8_t a, b; } lxr_page_t;
+extern const lxr_page_t *const LXR_PAGES[LXR_VOICES];
 int lxr_page_count(int voice);
 
 void lxr_init(void);

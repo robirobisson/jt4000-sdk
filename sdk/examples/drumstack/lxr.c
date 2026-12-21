@@ -457,16 +457,17 @@ void lxr_trigger(int voice, int velocity, int open) {
 }
 
 /* ---------------------------------------------------------------- settings */
+/* At most 5 letters: the edit page has three columns of 40 pixels */
 const char *const LXR_PARAM_NAME[LXR_PARAMS] = {
-    [P_COARSE] = "TUNE", [P_FINE] = "FINE", [P_WAVE] = "WAVE", [P_WAVE2] = "WAVE 2",
-    [P_WAVE3] = "WAVE 3", [P_FMAMT] = "FM AMT", [P_FMFREQ] = "FM TUNE", [P_MIXMOD] = "FM/MIX",
-    [P_MODF1] = "MOD1 TUN", [P_MODF2] = "MOD2 TUN", [P_MODG1] = "MOD1 AMT", [P_MODG2] = "MOD2 AMT",
-    [P_NOISEF] = "NOISE", [P_MIX] = "N/TONE", [P_PWM] = "PWM",
-    [P_PDECAY] = "P DECAY", [P_PAMT] = "P AMT", [P_PSLOPE] = "P SLOPE",
-    [P_ATTACK] = "ATTACK", [P_DECAY] = "DECAY", [P_DECAY_OPEN] = "OPEN DEC", [P_VSLOPE] = "SLOPE",
-    [P_REPEAT] = "REPEAT", [P_FFREQ] = "CUTOFF", [P_RESO] = "RESO", [P_FTYPE] = "FILTER",
-    [P_FDRIVE] = "DRIVE", [P_DIST] = "DIST", [P_VOL] = "VOLUME",
-    [P_TWAVE] = "CLICK", [P_TVOL] = "CLK VOL", [P_TFREQ] = "CLK TUNE", [P_VELO] = "VELOCITY",
+    [P_COARSE] = "TUNE", [P_FINE] = "FINE", [P_WAVE] = "WAVE", [P_WAVE2] = "WAVE2",
+    [P_WAVE3] = "WAVE3", [P_FMAMT] = "FMAMT", [P_FMFREQ] = "FMTUN", [P_MIXMOD] = "MODE",
+    [P_MODF1] = "M1TUN", [P_MODF2] = "M2TUN", [P_MODG1] = "M1AMT", [P_MODG2] = "M2AMT",
+    [P_NOISEF] = "NOISE", [P_MIX] = "MIX", [P_PWM] = "PWM",
+    [P_PDECAY] = "PDEC", [P_PAMT] = "PAMT", [P_PSLOPE] = "PSLOP",
+    [P_ATTACK] = "ATTCK", [P_DECAY] = "DECAY", [P_DECAY_OPEN] = "OPEN", [P_VSLOPE] = "SLOPE",
+    [P_REPEAT] = "REPT", [P_FFREQ] = "CUT", [P_RESO] = "RESO", [P_FTYPE] = "TYPE",
+    [P_FDRIVE] = "DRIVE", [P_DIST] = "DIST", [P_VOL] = "VOL",
+    [P_TWAVE] = "CLICK", [P_TVOL] = "CVOL", [P_TFREQ] = "CTUNE", [P_VELO] = "VELO",
 };
 
 uint8_t lxr_param_max(int p) {
@@ -495,28 +496,28 @@ const char *lxr_value_name(int p, int v) {
     }
 }
 
-#define END -1, -1
-static const int8_t PAGES_DRUM[] = {
-    P_COARSE, P_FINE, P_WAVE, P_WAVE2, P_FMAMT, P_FMFREQ, P_MIXMOD, P_PWM, P_PDECAY, P_PAMT,
-    P_PSLOPE, P_VSLOPE, P_ATTACK, P_DECAY, P_FFREQ, P_RESO, P_FTYPE, P_FDRIVE, P_DIST, P_VOL,
-    P_TWAVE, P_TVOL, P_TFREQ, P_VELO, END};
-static const int8_t PAGES_SNARE[] = {
-    P_COARSE, P_FINE, P_WAVE, P_PWM, P_NOISEF, P_MIX, P_PDECAY, P_PAMT, P_PSLOPE, P_VSLOPE,
-    P_ATTACK, P_DECAY, P_REPEAT, P_VELO, P_FFREQ, P_RESO, P_FTYPE, P_FDRIVE, P_DIST, P_VOL,
-    P_TWAVE, P_TVOL, P_TFREQ, -1, END};
-static const int8_t PAGES_CYMBAL[] = {
-    P_COARSE, P_FINE, P_WAVE, P_WAVE2, P_WAVE3, P_PWM, P_MODF1, P_MODF2, P_MODG1, P_MODG2,
-    P_ATTACK, P_DECAY, P_REPEAT, P_VSLOPE, P_FFREQ, P_RESO, P_FTYPE, P_FDRIVE, P_DIST, P_VOL,
-    P_TWAVE, P_TVOL, P_TFREQ, P_VELO, END};
-static const int8_t PAGES_HAT[] = {
-    P_COARSE, P_FINE, P_WAVE, P_WAVE2, P_WAVE3, P_PWM, P_MODF1, P_MODF2, P_MODG1, P_MODG2,
-    P_ATTACK, P_DECAY, P_DECAY_OPEN, P_VSLOPE, P_FFREQ, P_RESO, P_FTYPE, P_FDRIVE, P_DIST, P_VOL,
-    P_TWAVE, P_TVOL, P_TFREQ, P_VELO, END};
-const int8_t *const LXR_PAGES[LXR_VOICES] = {PAGES_DRUM, PAGES_DRUM, PAGES_DRUM, PAGES_SNARE, PAGES_CYMBAL, PAGES_HAT};
+/* 12 pages per voice. TUNE, OSC, AMP, CURVE, FILT, CLICK, LEVEL and OUT are at the same
+ * place for every voice, so changing voice keeps the same kind of page; 3 to 5 differ. */
+#define SHARED_TOP {"TUNE", P_COARSE, P_FINE}, {"OSC", P_WAVE, P_PWM}
+#define SHARED_END {"FILT", P_FFREQ, P_RESO}, {"FILT", P_FTYPE, P_FDRIVE}, \
+    {"CLICK", P_TWAVE, P_TFREQ}, {"LEVEL", P_TVOL, P_VOL}, {"OUT", P_DIST, P_VELO}, {0, -1, -1}
+static const lxr_page_t PAGES_DRUM[] = {
+    SHARED_TOP, {"PITCH", P_PDECAY, P_PAMT}, {"FM", P_FMAMT, P_FMFREQ}, {"FM", P_MIXMOD, P_WAVE2},
+    {"AMP", P_ATTACK, P_DECAY}, {"CURVE", P_VSLOPE, P_PSLOPE}, SHARED_END};
+static const lxr_page_t PAGES_SNARE[] = {
+    SHARED_TOP, {"NOISE", P_NOISEF, P_MIX}, {"PITCH", P_PDECAY, P_PAMT}, {"ROLL", P_REPEAT, -1},
+    {"AMP", P_ATTACK, P_DECAY}, {"CURVE", P_VSLOPE, P_PSLOPE}, SHARED_END};
+static const lxr_page_t PAGES_CYMBAL[] = {
+    SHARED_TOP, {"MOD", P_WAVE2, P_WAVE3}, {"MOD", P_MODF1, P_MODF2}, {"MOD", P_MODG1, P_MODG2},
+    {"AMP", P_ATTACK, P_DECAY}, {"CURVE", P_VSLOPE, P_REPEAT}, SHARED_END};
+static const lxr_page_t PAGES_HAT[] = {
+    SHARED_TOP, {"MOD", P_WAVE2, P_WAVE3}, {"MOD", P_MODF1, P_MODF2}, {"MOD", P_MODG1, P_MODG2},
+    {"AMP", P_DECAY, P_DECAY_OPEN}, {"CURVE", P_VSLOPE, P_ATTACK}, SHARED_END};
+const lxr_page_t *const LXR_PAGES[LXR_VOICES] = {PAGES_DRUM, PAGES_DRUM, PAGES_DRUM, PAGES_SNARE, PAGES_CYMBAL, PAGES_HAT};
 
 int lxr_page_count(int voice) {
     int n = 0;
-    while (LXR_PAGES[voice][2 * n] >= 0 || LXR_PAGES[voice][2 * n + 1] >= 0) n++;
+    while (LXR_PAGES[voice][n].name) n++;
     return n;
 }
 
