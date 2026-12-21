@@ -1,0 +1,52 @@
+/* drumstack: six drum voices ported from the LXR-02 firmware (Erica Synths), modified.
+ *
+ * Copyright (C) 2012-2026 Erica Synths (the original voices)
+ * Copyright (C) 2026 the drumstack authors (this port)
+ * SPDX-License-Identifier: GPL-3.0-only
+ *
+ * This file is free software under the GNU General Public License version 3, with the
+ * additional terms of the LXR firmware's NOTICE.md (see NOTICE.md in this folder). It is
+ * not official Erica Synths firmware.
+ *
+ * Settings are the LXR's own 0..127 values, set from the main loop with lxr_set().
+ * lxr_render() runs in the audio interrupt and adds one block of all six voices. */
+#ifndef LXR_H
+#define LXR_H
+
+#include <stdint.h>
+
+enum { LXR_DRUM1, LXR_DRUM2, LXR_DRUM3, LXR_SNARE, LXR_CYMBAL, LXR_HAT, LXR_VOICES };
+
+/* One list of settings for all voices; each voice uses some of them (lxr_pages). */
+enum {
+    P_COARSE, P_FINE,               /* main oscillator: note number and +/- half a semitone */
+    P_WAVE, P_WAVE2, P_WAVE3,       /* main oscillator, mod oscillator(s): Sin Tri Saw Rec Noi PWM */
+    P_FMAMT, P_FMFREQ, P_MIXMOD,    /* drum 1-3: FM amount, mod oscillator note, mix instead of FM */
+    P_MODF1, P_MODF2,               /* cymbal and hat: mod oscillator notes */
+    P_MODG1, P_MODG2,               /* ...and their amounts */
+    P_NOISEF, P_MIX,                /* snare: noise rate, noise to tone */
+    P_PWM,
+    P_PDECAY, P_PAMT, P_PSLOPE,     /* pitch envelope */
+    P_ATTACK, P_DECAY, P_DECAY_OPEN, P_VSLOPE, P_REPEAT,
+    P_FFREQ, P_RESO, P_FTYPE, P_FDRIVE,
+    P_DIST, P_VOL,
+    P_TWAVE, P_TVOL, P_TFREQ,       /* transient: Snp Ofs Clk Ck2 Tik Kik Rim Drp Hat Clp Kk2 Snr Tom Sp2 */
+    P_VELO,                         /* 1: the step's level sets the voice's level */
+    LXR_PARAMS
+};
+
+extern const char *const LXR_PARAM_NAME[LXR_PARAMS];
+uint8_t lxr_param_max(int p);
+const char *lxr_value_name(int p, int v);   /* a name for menu values (waves, filters), or 0 */
+
+/* Pages of two settings per voice (two knobs), ended by a pair of -1. */
+extern const int8_t *const LXR_PAGES[LXR_VOICES];
+int lxr_page_count(int voice);
+
+void lxr_init(void);
+void lxr_set(int voice, int p, int v);      /* main loop; v is 0..lxr_param_max(p) */
+uint8_t lxr_get(int voice, int p);
+void lxr_trigger(int voice, int velocity, int open);   /* velocity 1..127; open: the hat's open decay */
+void lxr_render(float *out, int n);         /* audio interrupt: adds n samples, -1..1 per voice */
+
+#endif
