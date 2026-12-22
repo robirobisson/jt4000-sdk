@@ -11,9 +11,11 @@
  *   MOTION (LFO)       which partials breathe     rate           depth            transpose
  *   FILTER             16 steps that pulse the    cutoff         resonance        pulse speed
  *                      analog filter
- *   FILTER held                                   pulse attack   pulse decay      pulse amount
+ *   FILTER held again                             pulse attack   pulse decay      pulse amount
  *                                                 0..500 ms      50 ms..4 s       0..100 %
- *   FILTER held + SELECT press: steps free / synced. Pulse speed (SELECT turn on FILTER) is
+ *   "Held again": pressed and held while the FILTER page is open. The press that opens the page
+ *   only opens it, however long it is held.
+ *   FILTER held again + SELECT press: steps free / synced. Pulse speed (SELECT turn on FILTER) is
  *   then: free, the step time; synced, the tempo in BPM with a step a 16th note; synced
  *   under MIDI clock, the step length in 16ths (1/16..16/16).
  *   WARP (AMP)         which partials beat        stretch:       fold             transpose
@@ -22,7 +24,7 @@
  *   SPACE (SETTINGS)   16 scenes: tap to morph    reverb         echo             morph time
  *                      to one, hold to store
  *
- *   SELECT press       silence / sound (with FILTER held: free / synced steps)
+ *   SELECT press       silence / sound (with FILTER held again: free / synced steps)
  *
  *   MIDI (USB and the JT-4000M's socket, any channel): a note sets the root, program change
  *   0..15 morphs to a scene, clock drives synced steps (start: step 1 on the next tick; while
@@ -457,7 +459,7 @@ static void timing_text(uint32_t t, int y) {
     jt_oled_text(0, y, text);
 }
 
-/* While FILTER is held: the pulse's three settings, the step timing, and the pulse's shape
+/* While FILTER is held again: the pulse's three settings, the step timing, and the pulse's shape
  * at full height (the amount is in the text): 10 ms a pixel, or less detail when attack and
  * decay together are longer than the display */
 static void draw_pulse(uint32_t t) {
@@ -723,7 +725,7 @@ int main(void) {
     uint16_t last_bits = 0, stable = 0, touched = 0, turned = 0;
     uint8_t held = 0, ev[4], remembered[PARTIALS_N];
     uint32_t t_last, key_since = 0, stored_at = 0, touch_read = 0, drawn = 0;
-    bool pulse_edit_was = false;
+    bool pulse_edit_was = false, filter_again = false;   /* FILTER went down on its own page */
     uint32_t info_at = 0;                   /* when the step timing last changed, to show it */
     int32_t enc_last;
 
@@ -757,6 +759,7 @@ int main(void) {
         /* buttons: a page each; SELECT silences */
         uint8_t now = buttons(), pressed = (uint8_t)(now & ~held);
         held = now;
+        if (pressed & 4) filter_again = page == FILTER;     /* before the press opens the page */
         if (!((now & 1) && (now & 32)))
             for (int i = 0; i < PAGES; i++)
                 if ((pressed & (1u << i)) && i != page) {
@@ -766,12 +769,12 @@ int main(void) {
                     anchor[1] = jt_pot(JT_ADC_RESONANCE);
                     owns[0] = owns[1] = 0;
                 }
-        if ((pressed & 64) && (now & 4)) { synced = !synced; info_at = t; }     /* FILTER held */
+        bool pulse_edit = (now & 4) && filter_again && page == FILTER;
+        if ((pressed & 64) && pulse_edit) { synced = !synced; info_at = t; }
         else if (pressed & 64) muted = !muted;
 
-        /* holding FILTER turns the knobs and SELECT to the filter pulse; the knobs start
+        /* holding FILTER on its page turns the knobs and SELECT to the filter pulse; the knobs start
          * over from where they stand, so neither the pulse nor the cutoff jumps */
-        bool pulse_edit = now & 4;
         if (pulse_edit != pulse_edit_was) {
             pulse_edit_was = pulse_edit;
             anchor[0] = jt_pot(JT_ADC_CUTOFF);
