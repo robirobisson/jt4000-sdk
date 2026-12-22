@@ -53,6 +53,11 @@ the order of the keys (1 = the lowest key). A mark below a number is that page's
   partial at its stretched pitch.
 - **SPACE**: the 16 scenes, the current one filled.
 
+A knob setting has 4080 steps, from readings averaged over about 16 ms, and the cutoff,
+resonance and filter pulse move every 2 ms. With 255 steps and a move every turn of the main
+loop, turning the cutoff knob was heard as steps. A CC has 128 steps, which the filter glides
+between.
+
 A knob does nothing after a page change until you move it, so opening a page does not
 change the sound. Opening and leaving the pulse settings restarts the same rule for both knobs, so
 holding FILTER changes neither the cutoff nor the pulse until a knob moves. A scene holds the

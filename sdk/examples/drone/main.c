@@ -53,11 +53,16 @@ enum { PARTIALS, MOTION, FILTER, WARP, CHORD, SPACE, PAGES };
 #define LEVEL_FULL 128
 #define LEVEL_CLICK 8
 
-/* A scene: everything about the sound. Levels 0..LEVEL_FULL (0 = off), knobs 0..255. */
+/* Knob settings are 0..KNOB_FULL, 16 steps for each of the 0..255 the scenes below are written
+ * in: at 255, a turn of CUTOFF was heard as steps. */
+#define KNOB_STEP 16
+#define KNOB_FULL (255 * KNOB_STEP)
+
+/* A scene: everything about the sound. Levels 0..LEVEL_FULL (0 = off), knobs 0..KNOB_FULL. */
 typedef struct {
     uint8_t level[PARTIALS_N];
     uint16_t breathe, beat, chord, steps;
-    uint8_t knob[PAGES][2];
+    uint16_t knob[PAGES][2];
     int8_t transpose;
     uint8_t pulse[3];                       /* the filter pulse: attack, decay, amount */
 } scene_t;
@@ -67,7 +72,7 @@ typedef struct {
  * two below it for what the bytes mean. */
 #define PULSE {0, 78, 179}
 
-#define K(a, b) {a, b}
+#define K(a, b) {(a) * KNOB_STEP, (b) * KNOB_STEP}
 static scene_t scenes[16] = {
     /* warm fifth */
     {{128, 96, 80, 64, 48, 48, 32, 32, 16, 16, 16, 0, 0, 0, 0, 0}, 0x3FC0, 0x0000, 0x4080, 0x0000,
@@ -137,6 +142,11 @@ static float amp_goal[PARTIALS_N];
 static float voice_goal[VOICES];            /* 1 while the note sounds */
 static volatile float gain_goal, fold, echo_mix, echo_fb, reverb_mix;
 static volatile int8_t scope[128];
+static volatile float cut_goal, res_goal, pulse_open;       /* the filter: knobs, and how far the pulse opens it */
+static volatile float pulse_rise = 1.0f, pulse_fall;        /* the pulse's change per block: added, multiplied */
+static volatile float pulse;                /* the filter's pulse envelope, 0..1 */
+static volatile bool pulse_rising;          /* in its attack; set by next_step() */
+static volatile float pot_mean[2];          /* the knobs' readings, averaged over about 16 ms */
 
 static float sine[SINE + 1];
 static int16_t tape_buf[TAPE];
@@ -152,6 +162,23 @@ static float fx(float in) {
     return wet + jt_reverb_next(&reverb, in + wet) * reverb_mix;
 }
 
+/* The filter's two control voltages, every block (2 ms): the main loop would move them every 6
+ * to 34 ms, which is heard as steps. The knobs glide with a time constant of 25 ms. */
+static void move_filter(void) {
+    static float cut = -1.0f, res, open;
+    for (int i = 0; i < 2; i++)
+        pot_mean[i] += ((float)jt_pot(i == 0 ? JT_ADC_CUTOFF : JT_ADC_RESONANCE) - pot_mean[i]) * 0.12f;
+    if (cut < 0.0f) { cut = cut_goal; res = res_goal; open = pulse_open; }
+    cut += (cut_goal - cut) * 0.08f;
+    res += (res_goal - res) * 0.08f;
+    open += (pulse_open - open) * 0.08f;
+    if (pulse_rising) {                     /* a straight rise from where it is now */
+        pulse += pulse_rise;
+        if (pulse >= 1.0f) { pulse = 1.0f; pulse_rising = false; }
+    } else pulse *= pulse_fall;
+    jt_filter_fine(cut + pulse * (1.0f - cut) * open, res);
+}
+
 static void render(int16_t *out, int n) {
     static float buf[JT_AUDIO_BLOCK], amp[PARTIALS_N], voice_gain[VOICES], gain;
     static float wet_now, wet_prev, half;
@@ -160,6 +187,7 @@ static void render(int16_t *out, int n) {
     float amp_step[PARTIALS_N], per = 1.0f / (float)n;
 
     audio_blocks++;
+    move_filter();
     for (int i = 0; i < n; i++) buf[i] = 0.0f;
     for (int p = 0; p < PARTIALS_N; p++) amp_step[p] = (amp_goal[p] - amp[p]) * 0.25f * per;
 
@@ -213,8 +241,6 @@ static const float LOG2[PARTIALS_N] = {0.0f, 1.0f, 1.585f, 2.0f, 2.3219f, 2.585f
                                        3.1699f, 3.3219f, 3.4594f, 3.585f, 3.7004f, 3.8074f, 3.9069f, 4.0f};
 static int8_t voice_key[VOICES] = {-1, -1, -1, -1};
 static float breath_phase[PARTIALS_N], drift[VOICES], drift_goal[VOICES];
-static float pulse;                         /* the filter's pulse envelope, 0..1 */
-static bool pulse_rising;                   /* in its attack */
 
 /* attack 0..500 ms, finer at the short end */
 static float pulse_attack_ms(uint8_t a) { float x = (float)a * (1.0f / 255.0f); return 500.0f * x * x; }
@@ -255,7 +281,7 @@ static void control(uint32_t dt) {
     float pace = (float)dt * (1.0f / PACE_MS), glide = morph * pace / (1.0f - morph + morph * pace);
     for (int p = 0; p < PARTIALS_N; p++) level[p] += ((float)goal.level[p] * (1.0f / LEVEL_FULL) - level[p]) * glide;
     for (int g = 0; g < PAGES; g++)
-        for (int i = 0; i < 2; i++) knob[g][i] += ((float)goal.knob[g][i] * (1.0f / 255.0f) - knob[g][i]) * glide;
+        for (int i = 0; i < 2; i++) knob[g][i] += ((float)goal.knob[g][i] * (1.0f / KNOB_FULL) - knob[g][i]) * glide;
 
     /* notes: keep the voices that still have their key, give free ones to new keys */
     for (int v = 0; v < VOICES; v++)
@@ -308,8 +334,8 @@ static void control(uint32_t dt) {
         }
     }
 
-    /* the filter: the knobs, plus a pulse on every lit step; under MIDI clock the ticks
-     * advance the steps (next_step() from the main loop) */
+    /* the filter's steps start a pulse when lit; under MIDI clock the ticks advance them
+     * (next_step() from the main loop) */
     static float step_left;
     if (!clock_on(now_ms)) {
         float len = synced ? 15000.0f / (float)bpm : step_ms;
@@ -320,15 +346,12 @@ static void control(uint32_t dt) {
             next_step();
         }
     }
-    if (pulse_rising) {                     /* a straight rise from where it is now */
-        float a = pulse_attack_ms(goal.pulse[0]);
-        pulse = a < 1.0f ? 1.0f : pulse + (float)dt / a;
-        if (pulse >= 1.0f) { pulse = 1.0f; pulse_rising = false; }
-    } else {                                /* e^-3 = 5 % after the decay time; 4.328 = 3 / ln 2 */
-        pulse *= jt_exp2(-4.328f * (float)dt / pulse_decay_ms(goal.pulse[1]));
-    }
-    float cut = knob[FILTER][0] + pulse * (1.0f - knob[FILTER][0]) * pulse_amount(goal.pulse[2]);
-    jt_filter((uint16_t)(cut * 1000.0f), (uint16_t)(knob[FILTER][1] * 1000.0f));
+    float a = pulse_attack_ms(goal.pulse[0]);       /* move_filter() does the rest, a block of 2 ms at a time */
+    pulse_rise = a < 2.0f ? 1.0f : 2.0f / a;
+    pulse_fall = jt_exp2(-4.328f * 2.0f / pulse_decay_ms(goal.pulse[1]));  /* e^-3 = 5 % after it; 4.328 = 3 / ln 2 */
+    pulse_open = pulse_amount(goal.pulse[2]);
+    cut_goal = knob[FILTER][0];
+    res_goal = knob[FILTER][1];
 
     fold = knob[WARP][1];
     reverb_mix = knob[SPACE][0] * 1.3f;
@@ -591,7 +614,7 @@ static int nearest_rising(int (*g)(int), int n) {
 static int cc_value(int cc) {
     for (int g = 0; g < PAGES; g++)
         for (int i = 0; i < 2; i++)
-            if (cc == CC_KNOB[g][i]) return to7(goal.knob[g][i]);
+            if (cc == CC_KNOB[g][i]) return to7(goal.knob[g][i] / KNOB_STEP);
     if (cc >= CC_LEVEL && cc < CC_LEVEL + PARTIALS_N) {
         int l = goal.level[cc - CC_LEVEL];
         return l > 127 ? 127 : l;                           /* full (128) goes out as 127 */
@@ -624,7 +647,7 @@ static void midi_cc(int cc, int v, int channel) {
     for (int g = 0; g < PAGES; g++)
         for (int i = 0; i < 2; i++)
             if (cc == CC_KNOB[g][i]) {
-                goal.knob[g][i] = (uint8_t)v255;
+                goal.knob[g][i] = (uint16_t)(v255 * KNOB_STEP);
                 knob[g][i] = (float)v255 * (1.0f / 255.0f);
                 cc_hit |= (uint16_t)(1u << (2 * g + i));
             }
@@ -719,6 +742,18 @@ static void show(void) {
     jt_oled_flush();
 }
 
+/* A knob's position, 0..4095. The averaged reading still moves by about 4 with the knob at rest
+ * (measured on a JT-4000M; single readings by 12 to 16), so the position follows it at a
+ * distance of up to POT_SLACK: it stands still at rest and moves in single steps in a turn. */
+#define POT_SLACK 4
+static int pot(int i) {
+    static int at[2];
+    int now = (int)(pot_mean[i] + 0.5f);
+    if (now > at[i] + POT_SLACK) at[i] = now - POT_SLACK;
+    if (now < at[i] - POT_SLACK) at[i] = now + POT_SLACK;
+    return at[i];
+}
+
 int main(void) {
     int page = START_PAGE, current = 0, quiet = 0;
     int anchor[2], owns[2] = {0, 0};
@@ -743,8 +778,8 @@ int main(void) {
     leds_want = (uint8_t)(1u << page);
     for (int i = 0; i < 25; i++) { held = buttons(); jt_delay_ms(8); }   /* 200 ms, 6 readings */
     enc_last = jt_encoder();
-    anchor[0] = jt_pot(JT_ADC_CUTOFF);
-    anchor[1] = jt_pot(JT_ADC_RESONANCE);
+    anchor[0] = pot(0);
+    anchor[1] = pot(1);
     t_last = audio_blocks * 2;
     for (int cc = 0; cc < 128; cc++) {      /* the start is not sent: only what changes later */
         int v = cc_value(cc);
@@ -765,8 +800,8 @@ int main(void) {
                 if ((pressed & (1u << i)) && i != page) {
                     page = i;
                     leds_want = (uint8_t)(1u << i);     /* buttons() sends it */
-                    anchor[0] = jt_pot(JT_ADC_CUTOFF);
-                    anchor[1] = jt_pot(JT_ADC_RESONANCE);
+                    anchor[0] = pot(0);
+                    anchor[1] = pot(1);
                     owns[0] = owns[1] = 0;
                 }
         bool pulse_edit = (now & 4) && filter_again && page == FILTER;
@@ -777,8 +812,8 @@ int main(void) {
          * over from where they stand, so neither the pulse nor the cutoff jumps */
         if (pulse_edit != pulse_edit_was) {
             pulse_edit_was = pulse_edit;
-            anchor[0] = jt_pot(JT_ADC_CUTOFF);
-            anchor[1] = jt_pot(JT_ADC_RESONANCE);
+            anchor[0] = pot(0);
+            anchor[1] = pot(1);
             owns[0] = owns[1] = 0;
         }
 
@@ -853,8 +888,8 @@ int main(void) {
                 if ((up & b) && !(turned & b)) {                                         /* tap: morph to it */
                     load(&scenes[k]);
                     current = k;
-                    anchor[0] = jt_pot(JT_ADC_CUTOFF);
-                    anchor[1] = jt_pot(JT_ADC_RESONANCE);
+                    anchor[0] = pot(0);
+                    anchor[1] = pot(1);
                     owns[0] = owns[1] = 0;
                 }
                 continue;
@@ -881,18 +916,17 @@ int main(void) {
 
         /* knobs: each takes over the open page's control once it has been moved */
         for (int i = 0; i < 2; i++) {
-            int raw = jt_pot(i == 0 ? JT_ADC_CUTOFF : JT_ADC_RESONANCE), d = raw - anchor[i];
+            int raw = pot(i), d = raw - anchor[i];
             if (!owns[i] && (d > 90 || d < -90)) owns[i] = 1;
             if (!owns[i]) continue;
-            int v = raw >= 4000 ? 255 : raw * 255 / 4000;
+            int v = raw >= 4000 ? KNOB_FULL : raw <= 10 ? 0 : (raw - 10) * KNOB_FULL / 3990;
             if (pulse_edit) {                                /* left attack, right decay */
-                goal.pulse[i] = (uint8_t)v;
+                goal.pulse[i] = (uint8_t)(v / KNOB_STEP);
                 continue;
             }
-            int old = goal.knob[page][i];
-            if (v - old > 1 || old - v > 1) {
-                goal.knob[page][i] = (uint8_t)v;
-                knob[page][i] = (float)v * (1.0f / 255.0f);
+            if (v != goal.knob[page][i]) {
+                goal.knob[page][i] = (uint16_t)v;
+                knob[page][i] = (float)v * (1.0f / KNOB_FULL);
             }
         }
 
@@ -926,7 +960,7 @@ int main(void) {
         }
         for (int i = 0; i < 2; i++)
             if (cc_hit >> (pulse_edit_was && page == FILTER ? 12 + i : 2 * page + i) & 1) {
-                anchor[i] = jt_pot(i == 0 ? JT_ADC_CUTOFF : JT_ADC_RESONANCE);
+                anchor[i] = pot(i);
                 owns[i] = 0;
             }
         cc_hit = 0;
