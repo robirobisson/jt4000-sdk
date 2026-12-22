@@ -479,23 +479,63 @@ static void draw_copy(int from, int to, int state) {
     if (state == COPY_ASK) jt_oled_text(0, 24, "BUTTONS: NO");
 }
 
-/* bit n = voice button n, bit 6 = SELECT pressed; debounced as in examples/speak */
+/* The six voices leave the main loop a quarter of the CPU, and the SDK's I2C and display are
+ * busy waits, so everything below takes four times its length. Measured on the synth: a turn
+ * of the main loop took 47 ms, 85 ms when a button light changed, and a release (five empty
+ * readings) 200 to 300 ms. The two presses of a quick double click then read as one long one
+ * and opened the preset display. Hence the faster bus and show(). */
+
+/* The bus of the buttons and their lights, five times faster than the SDK's 300: about 90 kHz
+ * without the audio load. Stock runs it at 400 kHz (docs/HARDWARE.md). The touch keys' bus,
+ * 100 kHz in stock, stays at 300. */
+static void fast_bus(bool on) {
+#ifndef JT_HOST
+    extern uint32_t jt_i2c_spin;
+    jt_i2c_spin = on ? 60 : 300;
+#else
+    (void)on;
+#endif
+}
+
+static uint8_t leds = 0xFF, leds_want;      /* the button lights: sent, and to send */
+
+/* bit n = voice button n, bit 6 = SELECT pressed. One reading decides, both ways, because
+ * readings are at least SCAN_MS apart, longer than a contact bounces. The chip needs that
+ * time: a reading restarts its scan. Measured with a button held: read every 20 ms or more,
+ * no reading missed it; every 16 ms, 30 % did; every 8 ms, all did. Not longer either:
+ * the user's double clicks have gaps of 56 to 72 ms. The lights are on the same chip, so
+ * they are sent right after a reading and the wait starts after them. */
+#define SCAN_MS 28
 static uint8_t buttons(void) {
-    static uint8_t state, count[7];
-    uint8_t k = jt_keys_raw(0), raw = 0;
-    if (jt_button_osc()) raw |= 1;
-    if (k & JT_KEY_LFO) raw |= 2;
-    if (k & JT_KEY_FILTER) raw |= 4;
-    if (k & JT_KEY_AMP) raw |= 8;
-    if (k & JT_KEY_ARP) raw |= 16;
-    if (jt_button_settings()) raw |= 32;
-    if (k & JT_KEY_SELECT) raw |= 64;
-    for (int i = 0; i < 7; i++) {
-        bool on = raw >> i & 1, was = state >> i & 1;
-        if (on == was) count[i] = 0;
-        else if (++count[i] >= (on ? 2 : 5)) { state ^= (uint8_t)(1u << i); count[i] = 0; }
-    }
+    static uint8_t state;
+    static uint32_t since;
+    if (audio_blocks * 2 - since < SCAN_MS) return state;
+    fast_bus(true);
+    uint8_t k = jt_keys_raw(0);
+    if (leds != leds_want) { leds = leds_want; jt_leds(leds); }
+    fast_bus(false);
+    since = audio_blocks * 2;
+    state = 0;
+    if (jt_button_osc()) state |= 1;
+    if (k & JT_KEY_LFO) state |= 2;
+    if (k & JT_KEY_FILTER) state |= 4;
+    if (k & JT_KEY_AMP) state |= 8;
+    if (k & JT_KEY_ARP) state |= 16;
+    if (jt_button_settings()) state |= 32;
+    if (k & JT_KEY_SELECT) state |= 64;
     return state;
+}
+
+/* Send the picture only if it changed: that takes 15 ms, comparing 2 ms. */
+static void show(void) {
+    static uint32_t shown;
+    uint32_t h = 1;
+    for (int y = 0; y < JT_OLED_H; y++)
+        for (int x = 0; x < JT_OLED_W; x++) h = h * 16777619u ^ jt_oled_get(x, y);
+    if (h == shown) return;
+    shown = h;
+    buttons();                              /* if due: not 15 ms late. The next turn sees it */
+    jt_oled_flush();
 }
 
 static void boot_screen(void) {
@@ -518,7 +558,7 @@ int main(void) {
     uint16_t last_bits = 0, stable = 0, touched = 0, edited = 0, long_held = 0;
     uint32_t down_since = 0, full_until = 0, room_until = 0;
     bool room_open = false;                 /* the knobs were on DECAY and DAMP last time round */
-    uint8_t held = 0, leds = 0xFF, fresh = 4, level_set = 0;
+    uint8_t held = 0, fresh = 4, level_set = 0;
     uint8_t voice_used = 0;                 /* voice buttons held in a combination: no tap on release */
     uint8_t was_sel = 0;                    /* voice buttons that were the selected voice when pressed */
     uint32_t led_until[TRACKS] = {0}, info_until = 0, select_since = 0;
@@ -549,7 +589,7 @@ int main(void) {
     lxr_seed((uint32_t)knob[0].raw * 2654435761u ^ (uint32_t)knob[1].raw << 16 ^ audio_blocks);
 
     for (;;) {
-        jt_delay_ms(8);
+        jt_delay_ms(4);
         uint32_t t = audio_blocks * 2;
         uint8_t now = buttons(), pressed = (uint8_t)(now & ~held), released = (uint8_t)(held & ~now);
         held = now;
@@ -807,7 +847,7 @@ int main(void) {
             bool on = edit >= 0 ? i == cat : i == sel ? !flash : flash;
             if (on) want |= (uint8_t)(1u << i);
         }
-        if (want != leds) { leds = want; jt_leds(leds); }
+        leds_want = want;                       /* buttons() sends it */
 
         jt_oled_clear();
         if (copy_to >= 0) draw_copy(pattern, copy_to, copy_state);
@@ -821,6 +861,6 @@ int main(void) {
         else if (t < info_until) draw_info(bpm);
         else if (edit >= 0) draw_edit(edit, stable, shown_step, t < full_until);
         else draw(sel, stable);
-        jt_oled_flush();
+        show();
     }
 }

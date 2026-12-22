@@ -311,7 +311,7 @@ levels. On the synth they also lose highs on the way out: holding each sample fo
 costs 3 dB at 10 kHz and 6 dB at 14 kHz, and the analog filter (cutoff knob) comes after
 that. With the cutoff knob below fully open, the hats lose most of their level.
 
-The firmware is 95.4 KiB of the 96 KiB flash with the presets: about 590 bytes are free. `main.c` is
+The firmware is 95.4 KiB of the 96 KiB flash with the presets: about 500 bytes are free. `main.c` is
 compiled for size, which saves 2 KB; the voices in `lxr.c` are compiled for speed.
 
 ### jt_osc for saw, square and triangle: tried and rejected
@@ -392,6 +392,15 @@ The six voices are computed in every block, sounding or not. The simulator's est
 the worst audio block: 66 % of the 2 ms with the factory patterns, 72 % when all six voices
 change nearly every setting on the same step (the other examples are at 23 to 30 %). The
 reverb takes 7 % at any SEND, 0 included.
+
+Measured on the synth (2026-12-22, factory pattern 1), the audio interrupt takes 74 %. The main
+loop runs in the rest, so the busy waits of the I2C and display drivers take four times their
+length. A turn of the loop takes 17 ms, up to 40 ms when the picture and a button light change;
+it was 47 to 86 ms before the buttons' bus was run faster and unchanged pictures were skipped,
+and the two presses of a quick double click then read as one.
+
+The buttons are read every 28 to 42 ms (measured). Less than 20 ms apart, the button chip
+reports a held button as let go (`docs/HARDWARE.md`); the gap in a double click is 56 to 72 ms.
 
 ## Files
 
