@@ -132,6 +132,7 @@ static inline void jt_irq_off(void) { __asm__ volatile("cpsid i"); }
 static inline void jt_irq_on(void) { __asm__ volatile("cpsie i"); }
 #endif
 void jt_filter(uint16_t cutoff, uint16_t resonance);   /* each 0..1000 */
+void jt_filter_fine(float cutoff, float resonance);    /* each 0..1, in 7000 steps: for sweeps without audible steps */
 
 /* ---- SELECT knob (rotary encoder) ---- */
 void jt_encoder_init(void);

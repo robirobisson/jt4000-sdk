@@ -117,7 +117,7 @@ MCU DAC1 ch1 (PA4, 12-bit, 32 kHz) ──► analog filter ──► VOLUME ─�
 | Audio out | DAC1 channel 1 on PA4; stock streams it by DMA from a 128-sample buffer, timed by TIM6 at 32 kHz | verified: sawtooth and square audible |
 | Cutoff | PWM compare `value × 699 / 1000` on TIM8 channel 3, complementary output on PB5 | verified: the knob sweeps dull to bright as expected |
 | Resonance | PWM compare `(1000 − value) × 699 / 1000` on TIM4 channel 1 on PB6 | verified: adds emphasis and **self-oscillates at maximum**, which is a property of the filter, not a fault |
-| PWM rate | about 22 kHz in the SDK (timer clock 16 MHz, period 700); the stock code computes about 61 kHz | 22 kHz verified at both 16 and 170 MHz core clock: no whine or clicks. The stock rate is untested with SDK code |
+| PWM rate | about 24 kHz in the SDK (170 MHz timer clock, period 7000; until 2026-12-22 the clock was divided by 10 and the period 700, the same rate with a tenth of the steps); the stock code computes about 61 kHz | 22 kHz verified at both 16 and 170 MHz core clock: no whine or clicks. The stock rate is untested with SDK code |
 | Amplifier | no separate control found: level is set digitally before the DAC | from the tone test: a digital fade gives clean note on/off |
 | Touch keyboard | a second chip on I2C2 (PA8 SDA, PA9 SCL) at address `0x65`; a plain 2-byte read gives one bit per key (stock: `0x0801084C`) | verified: lowest key = `0x8000`, each key up is the next bit down, highest = `0x0001`; `0x0000` with nothing touched |
 

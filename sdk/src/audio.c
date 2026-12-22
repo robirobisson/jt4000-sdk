@@ -2,8 +2,8 @@
  *   DAC1 channel 1 on PA4, 12-bit. TIM6 ticks at 32 kHz; each tick the DAC takes the
  *   next sample from a 128-sample ring by DMA. Half-way and at the end of the ring an
  *   interrupt asks the application for the 64 samples that were just played out.
- *   Cutoff:    TIM8 CH3N on PB5, PWM period 700.
- *   Resonance: TIM4 CH1  on PB6, PWM period 700, value inverted.
+ *   Cutoff:    TIM8 CH3N on PB5, PWM period 7000 (700 in stock, from a slower timer clock).
+ *   Resonance: TIM4 CH1  on PB6, the same period, value inverted.
  * This is the stock firmware's arrangement (0x080165FC, 0x0800AE54, 0x08010DD0). */
 #include "jt4000.h"
 #include "regs.h"
@@ -28,13 +28,15 @@ typedef struct {
 #define TIM6 ((tim_t *)0x40001000)
 #define TIM8 ((tim_t *)0x40013400)
 
-#define PWM_TOP 699
-/* Timer clock for the two filter PWMs: 16 MHz gives a 22 kHz PWM, verified to control the
- * filter. Stock uses 40 MHz (61 kHz), not yet verified with this code. */
+/* Rate of the two filter PWMs: this over 700. 16 MHz gives 24 kHz at a core clock of 170 MHz
+ * (22.9 kHz at 16 MHz), verified to control the filter. Stock uses 40 MHz (61 kHz), not yet
+ * verified with this code. The timers count the undivided core clock, so a period has
+ * 700 * pwm_fine steps at that rate: 7000 at 170 MHz. */
 #ifndef JT_PWM_TIMER_HZ
 #define JT_PWM_TIMER_HZ 16000000
 #endif
 
+static uint32_t pwm_fine = 1;
 static uint16_t ring[2 * JT_AUDIO_BLOCK];
 static jt_audio_fn render;
 
@@ -64,14 +66,14 @@ void jt_audio_init(jt_audio_fn fn) {
     /* filter control: PB5 = TIM8 CH3N (AF3), PB6 = TIM4 CH1 (AF2) */
     GPIOB_AFRL = (GPIOB_AFRL & ~((0xFu << 20) | (0xFu << 24))) | (3u << 20) | (2u << 24);
     GPIOB->MODER = (GPIOB->MODER & ~((3u << 10) | (3u << 12))) | (2u << 10) | (2u << 12);
-    uint32_t psc = jt_clock_hz / JT_PWM_TIMER_HZ;
-    psc = psc ? psc - 1 : 0;
-    TIM8->PSC = psc; TIM8->ARR = PWM_TOP;
+    pwm_fine = jt_clock_hz / JT_PWM_TIMER_HZ;
+    if (!pwm_fine) pwm_fine = 1;
+    TIM8->PSC = 0; TIM8->ARR = 700 * pwm_fine - 1;
     TIM8->CCMR2 = (6u << 4) | (1u << 3);            /* channel 3: PWM mode 1, preload */
     TIM8->CCER = 1u << 10;                          /* complementary output only */
     TIM8->BDTR = 1u << 15;                          /* main output enable */
     TIM8->EGR = 1; TIM8->CR1 = 1;
-    TIM4->PSC = psc; TIM4->ARR = PWM_TOP;
+    TIM4->PSC = 0; TIM4->ARR = 700 * pwm_fine - 1;
     TIM4->CCMR1 = (6u << 4) | (1u << 3);            /* channel 1: PWM mode 1, preload */
     TIM4->CCER = 1u;
     TIM4->EGR = 1; TIM4->CR1 = 1;
@@ -102,9 +104,15 @@ void jt_audio_init(jt_audio_fn fn) {
     TIM6->CR1 = 1;
 }
 
+/* 699 of 700 at most, as stock */
+void jt_filter_fine(float cutoff, float resonance) {
+    float full = (float)(699 * pwm_fine);
+    cutoff = cutoff > 0.0f ? cutoff < 1.0f ? cutoff : 1.0f : 0.0f;
+    resonance = resonance > 0.0f ? resonance < 1.0f ? resonance : 1.0f : 0.0f;
+    TIM8->CCR3 = (uint32_t)(cutoff * full + 0.5f);
+    TIM4->CCR1 = (uint32_t)((1.0f - resonance) * full + 0.5f);
+}
+
 void jt_filter(uint16_t cutoff, uint16_t resonance) {
-    if (cutoff > 1000) cutoff = 1000;
-    if (resonance > 1000) resonance = 1000;
-    TIM8->CCR3 = (uint32_t)cutoff * PWM_TOP / 1000;
-    TIM4->CCR1 = (uint32_t)(1000 - resonance) * PWM_TOP / 1000;
+    jt_filter_fine((float)cutoff * 0.001f, (float)resonance * 0.001f);
 }

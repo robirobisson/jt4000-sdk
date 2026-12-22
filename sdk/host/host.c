@@ -52,7 +52,7 @@ static uint8_t front[sizeof jt_oled_fb];
 static bool inverted;
 static uint32_t flushes;
 static uint8_t leds;
-static uint16_t filter_cutoff = 1000, filter_resonance;
+static float filter_cutoff = 1000.0f, filter_resonance;     /* each 0..1000 */
 
 static volatile uint8_t in_buttons, in_keys;        /* bit 0 OSC, bit 1 SETTINGS; JT_KEY_* bits */
 static volatile uint16_t in_keyboard, in_pot[2] = {4095, 0};
@@ -147,9 +147,12 @@ int jt_keyboard_lowest(uint16_t bits) {
 int32_t jt_encoder(void) { return in_encoder; }
 
 void jt_audio_init(jt_audio_fn fn) { render = fn; }
+void jt_filter_fine(float cutoff, float resonance) {
+    filter_cutoff = 1000.0f * (cutoff > 0.0f ? cutoff < 1.0f ? cutoff : 1.0f : 0.0f);
+    filter_resonance = 1000.0f * (resonance > 0.0f ? resonance < 1.0f ? resonance : 1.0f : 0.0f);
+}
 void jt_filter(uint16_t cutoff, uint16_t resonance) {
-    filter_cutoff = cutoff > 1000 ? 1000 : cutoff;
-    filter_resonance = resonance > 1000 ? 1000 : resonance;
+    jt_filter_fine((float)cutoff * 0.001f, (float)resonance * 0.001f);
 }
 void jt_irq_off(void) { pthread_mutex_lock(&irq); }
 void jt_irq_on(void) { pthread_mutex_unlock(&irq); }
@@ -244,17 +247,17 @@ unsigned jt_host_display(uint8_t *pixels) {
 }
 
 int jt_host_leds(void) { return leds; }
-int jt_host_filter(int which) { return which ? filter_resonance : filter_cutoff; }
+int jt_host_filter(int which) { return (int)((which ? filter_resonance : filter_cutoff) + 0.5f); }
 
 /* A stand-in for the analog filter: four poles, resonance fed back around them. */
 static float analog(float x) {
     static float z[4], g_now;
-    float hz = 30.0f * jt_exp2((float)filter_cutoff * 0.0095f);          /* 30 Hz .. 21 kHz */
+    float hz = 30.0f * jt_exp2(filter_cutoff * 0.0095f);          /* 30 Hz .. 21 kHz */
     if (hz > 14000.0f) hz = 14000.0f;
     float w = 3.14159f * hz / (float)JT_SAMPLE_RATE, w2 = w * w;
     float g = w * (1.0f + w2 * (0.33333f + w2 * (0.13333f + w2 * 0.05397f)));
     g_now += (g / (1.0f + g) - g_now) * 0.01f;                           /* the control voltage is smoothed */
-    float G = g_now, k = 4.0f * (float)filter_resonance * 0.001f;
+    float G = g_now, k = 4.0f * filter_resonance * 0.001f;
     float back = (1.0f - G) * (G * G * G * z[0] + G * G * z[1] + G * z[2] + z[3]);
     float u = jt_softclip((x * (1.0f + 0.4f * k) - k * back) / (1.0f + k * G * G * G * G));
     for (int s = 0; s < 4; s++) {

@@ -58,6 +58,7 @@ To return to stock firmware: `uv run ../tools/flash.py flash ../firmware/JT-4000
 | `jt_store_save/load(at, tag, data, n)` | the same with a name and a checksum in front (n + 8 bytes); `load` leaves `data` alone unless an intact record with that tag is there, so defaults stay |
 | `jt_audio_init(render)` | 12-bit DAC at 32 kHz; `render(out, n)` is called from an interrupt for each 2 ms block |
 | `jt_filter(cutoff, resonance)` | the analog filter, each 0..1000 |
+| `jt_filter_fine(cutoff, resonance)` | the same with floats 0..1, in 7000 steps; call it from `render` for a sweep without audible steps |
 | `jt_usb_init()` | class-compliant USB-MIDI device "JT-4000 SDK" (`1397:127D`), runs from the USB interrupt. Also answers the flasher's "reboot to update mode" message from that interrupt, so `make flash` works whatever the main loop is doing |
 | `jt_midi_get(ev)` | next received MIDI event (4 bytes), false when none. `ev[0] & 0x0F` is the kind; `ev[0] & 0xF0` is 0 for USB and `JT_MIDI_SOCKET` for the JT-4000M's MIDI socket |
 | `jt_midi_socket_init()` | the JT-4000M's MIDI socket (input, 31250 baud). `jt_init` calls it; it does nothing on a JT-4000 Micro. Works without `jt_usb_init` |
