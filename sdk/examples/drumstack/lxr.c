@@ -353,6 +353,7 @@ typedef struct {
     float snap, pitch_amt, fm_amt, g1, g2, mix, pwm, vol, vol_smooth, velo;
     float shape, shape_smooth, eg_now, eg_last, decay_closed, decay_open;
     float decim_inc, decim_cnt, decim_hold;     /* mixer_decimateBlock */
+    float send, send_now;                       /* to the reverb: 0..1, and where it glides from */
     float vamt;                                 /* velocityModulators[]: amount 0..1 */
     int8_t vdest;                               /* ...and the setting it moves (-1: none) */
     uint8_t ftype, mix_mode, velo_on;
@@ -563,7 +564,7 @@ static void decimate(voice_t *v, float *buf, int n) {
     }
 }
 
-void lxr_render(float *out, int n) {
+void lxr_render(float *out, float *send, int n) {
     float buf[BLOCK];
     for (int i = 0; i < n; i += BLOCK) {
         int m = n - i < BLOCK ? n - i : BLOCK;
@@ -574,7 +575,10 @@ void lxr_render(float *out, int n) {
             else if (d == LXR_SNARE) snare_block(&vc[d], buf, m);
             else metal_block(&vc[d], buf, m, d == LXR_HAT ? 0.5f : 1.0f);
             decimate(&vc[d], buf, m);
-            for (int k = 0; k < m; k++) out[i + k] += buf[k];
+            /* a new SEND is reached over the block, so that an LFO or the knob does not click */
+            float s = vc[d].send_now, ds = (vc[d].send - s) / (float)m;
+            for (int k = 0; k < m; k++) { out[i + k] += buf[k]; send[i + k] += buf[k] * s; s += ds; }
+            vc[d].send_now = vc[d].send;
         }
     }
 }
@@ -596,6 +600,7 @@ void lxr_use(int voice, const uint8_t *val) {
         lfo_again(voice, p);
         if (p == P_VOL) v->vol_smooth = v->vol;     /* the hit starts at its own level */
         if (p == P_DIST) v->shape_smooth = v->shape;
+        if (p == P_SEND) v->send_now = v->send;
     }
 }
 
@@ -644,7 +649,7 @@ const char *const LXR_PARAM_NAME[LXR_PARAMS] = {
     [P_LWAVE] = "WAVE", [P_LAMNT] = "AMNT", [P_LRATE] = "RATE", [P_LSYNC] = "SYNC",
     [P_LVOICE] = "VOICE", [P_LDEST] = "DEST", [P_LRTRIG] = "RTRIG", [P_LPHASE] = "PHASE",
     [P_MCUT] = "CUT", [P_MRESO] = "RESO", [P_DECIM] = "DECIM", [P_VAMT] = "AMNT",
-    [P_VDEST] = "DEST", [P_FXSEND] = "FXSND",
+    [P_VDEST] = "DEST", [P_SEND] = "SEND",
 };
 
 /* The same settings as an LFO's target: names that tell apart the ones that share a label
@@ -662,7 +667,7 @@ static const char *const DEST_NAME[LXR_PARAMS] = {
     [P_TWAVE] = "CLICK", [P_TVOL] = "CLVL", [P_TFREQ] = "CTUNE", [P_VELO] = "VELO",
     [P_LWAVE] = "LWAVE", [P_LAMNT] = "LAMNT", [P_LRATE] = "LRATE", [P_LSYNC] = "LSYNC",
     [P_LRTRIG] = "LRTRG", [P_LPHASE] = "LPHAS", [P_MCUT] = "CUT", [P_MRESO] = "RESO",
-    [P_DECIM] = "DECIM", [P_VAMT] = "VAMT", [P_VDEST] = "VDEST", [P_FXSEND] = "FXSND",
+    [P_DECIM] = "DECIM", [P_VAMT] = "VAMT", [P_VDEST] = "VDEST", [P_SEND] = "SEND",
 };
 
 static int dest_list(int voice, int8_t *out);
@@ -673,7 +678,7 @@ uint8_t lxr_param_max(int voice, int p) {
     case P_WAVE: case P_WAVE2: case P_WAVE3: return WAVES - 1;
     case P_FTYPE: return F_OFF - 1;     /* shown 0..7: LP HP BP UBP NCH PEK LP2 OFF */
     case P_TWAVE: return TR_COUNT + 1;
-    case P_MIXMOD: case P_VELO: case P_FXSEND: return 1;
+    case P_MIXMOD: case P_VELO: return 1;
     case P_VDEST: { int8_t list[48]; return (uint8_t)(velo_list(voice, list) - 1); }
     case P_LWAVE: return LFO_WAVES - 1;
     case P_LSYNC: return 11;
@@ -777,8 +782,8 @@ const char *lxr_value_text(int voice, const uint8_t *val, int p, char *buf) {
     {LXR_CAT_LFO, "DEST", P_LVOICE, P_LDEST}, {LXR_CAT_LFO, "RTRIG", P_LRTRIG, P_LPHASE}
 #define FILTER LFO_PAGES, {LXR_CAT_FILTER, "FILT", P_FFREQ, P_RESO}, {LXR_CAT_FILTER, "FILT", P_FTYPE, P_FDRIVE}
 #define REST {LXR_CAT_ARP, "CLICK", P_TWAVE, P_TFREQ}, {LXR_CAT_ARP, "CLICK", P_TVOL, -1}, \
-    {LXR_CAT_SETTINGS, "LEVEL", P_VOL, P_VELO}, {LXR_CAT_SETTINGS, "FX", P_DIST, P_DECIM}, \
-    {LXR_CAT_SETTINGS, "VMOD", P_VAMT, P_VDEST}, {0, 0, -1, -1}
+    {LXR_CAT_SETTINGS, "LEVEL", P_VOL, P_VELO}, {LXR_CAT_SETTINGS, "VMOD", P_VAMT, P_VDEST}, \
+    {LXR_CAT_SETTINGS, "FX", P_DECIM, P_DIST}, {LXR_CAT_SETTINGS, "RVRB", P_SEND, -1}, {0, 0, -1, -1}
 /* AMP: two pages of the amp envelope, then (drums, snare) two of the pitch envelope. On
  * every page the knobs keep their jobs: cutoff the attack or amount, resonance the decay;
  * the second page's cutoff the slope. */
@@ -989,6 +994,7 @@ static void apply(int voice, int p, int val) {
     case P_VAMT: v->vamt = f; break;
     case P_DECIM: v->decim_inc = decim_hz(val) / LXR_SR; break;
     case P_VOL: v->vol = f; break;
+    case P_SEND: v->send = f; break;
     case P_TWAVE: v->trans.wave = (uint8_t)val; break;
     case P_TVOL: v->trans.volume = f; break;
     case P_TFREQ: v->trans.pitch = 1.0f + ((float)val / 33.9f - 0.75f); break;

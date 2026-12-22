@@ -8,7 +8,8 @@
  *   tap a voice button       select it (its steps on the   open the category printed on
  *                            keys); tap it again: edit it  the button: OSC, FILTER, AMP,
  *                                                          ARP (click), SETTINGS (level,
- *                                                          FX, velocity target), LFO
+ *                                                          velocity target, FX, reverb
+ *                                                          send), LFO
  *   tap SELECT               play / stop                   back to the main page
  *   turn SELECT              tempo                         page, within the category
  *   knobs                    analog filter: cutoff, reso   the page's two settings, 0..127
@@ -22,6 +23,7 @@
  *   hold a key + tap SELECT  remove the step's automation (both)
  *   hold SELECT + voice      mute / unmute the button's voice (both pages)
  *   hold SELECT + turn       swing (both)
+ *   hold SELECT + knobs      the reverb all voices share: DECAY, DAMP (both)
  *   hold SELECT + key        go to that pattern at the end of the bar (both)
  *   hold SELECT + the current pattern's key, tap another key
  *                            copy the pattern there (both). The display asks first: press
@@ -165,6 +167,32 @@ static volatile float step_samples = 3809.0f, swing;
 static volatile uint8_t audition[TRACKS];   /* from the main loop: 0, or a level 1..5 to play */
 static struct { float left; int step; } seq = {.step = -1};
 
+/* The reverb (jt_dsp.h) all voices share, each at its SEND. DECAY and DAMP, 0..127, are the
+ * same for all patterns. DECAY stops at 0.9 of the reverb's own range: 0.5 to 3.7 s to fade
+ * by 60 dB (measured, DAMP 0); beyond, the tail soon outlasts the bar many times over. */
+static uint8_t room[2] = {40, 50};
+static jt_reverb_t reverb;
+static void room_set(void) {
+    reverb.decay = (float)room[0] * (0.9f / 127.0f);
+    reverb.damp = (float)room[1] * (1.0f / 127.0f);
+}
+/* In: low enough that six loud voices at SEND 127 do not clip its 16-bit lines. Out: at SEND
+ * 127 a snare's tail is about 6 dB below the snare. */
+#define ROOM_IN 0.7f
+#define ROOM_OUT 2.1f
+
+/* At half the sample rate, with the samples between filled in: the tail comes out one pair
+ * of samples (62 us) late. */
+static void room_render(float *mix, const float *send, int n) {
+    static float wet;
+    for (int i = 0; i + 1 < n; i += 2) {
+        float was = wet;
+        wet = ROOM_OUT * jt_reverb_next(&reverb, 0.5f * ROOM_IN * (send[i] + send[i + 1]));
+        mix[i] += 0.5f * (was + wet);
+        mix[i + 1] += wet;
+    }
+}
+
 /* list: the step's automation (0: none). The voice's next hit ends it. */
 static void play(int voice, int level, int list) {
     uint8_t val[LXR_PARAMS];
@@ -192,7 +220,7 @@ static void next_step(void) {
 /* The LXR's envelopes step once per 64-sample block, so steps start at the block that
  * contains them: up to 2 ms early, the same on every bar. */
 static void render(int16_t *out, int n) {
-    float mix[JT_AUDIO_BLOCK];
+    float mix[JT_AUDIO_BLOCK], send[JT_AUDIO_BLOCK];
     audio_blocks++;
     if (playing) {
         seq.left -= (float)n;
@@ -200,8 +228,9 @@ static void render(int16_t *out, int n) {
     }
     for (int t = 0; t < TRACKS; t++)
         if (audition[t]) { play(t, audition[t], 0); audition[t] = 0; }
-    for (int i = 0; i < n; i++) mix[i] = 0.0f;
-    lxr_render(mix, n);
+    for (int i = 0; i < n; i++) mix[i] = send[i] = 0.0f;
+    lxr_render(mix, send, n);
+    room_render(mix, send, n);
     uint16_t cut, reso;
     lxr_master_out(&cut, &reso);            /* the knobs' filter, moved by the LFOs */
     jt_filter(cut, reso);
@@ -228,6 +257,10 @@ static void clear_track(int track) {
 /* The knobs: after a change of job (filter, or an edit page) each waits until it has moved
  * about 90 of 4095 from where it stood, so values do not jump. */
 static struct { int anchor, raw, written; bool owns; } knob[2] = {{0, 0, -1, true}, {0, 0, -1, true}};
+
+/* The same while SELECT is held, for DECAY and DAMP: apart from the above, so that a tap of
+ * SELECT leaves the knobs with the job they have. */
+static struct { int anchor; bool owns; } room_knob[2];
 
 static int knob_value(int i, int max) {
     float v = knob[i].raw >= 4000 ? 1.0f : (float)knob[i].raw * (1.0f / 4000.0f);
@@ -294,10 +327,46 @@ static void draw(int sel, uint16_t touching) {
     draw_steps(sel, touching, 18, 2);
 }
 
+/* A setting under the knob it is on (i 0: cutoff, middle; 1: resonance, right): its name, its
+ * value (inverted if asked, with a pixel around the text) and a bar up to it. While the knob
+ * waits to be moved, a tick through the bar shows where it points. */
+static void draw_setting(int i, const char *name, const char *shown, int v, int mx, bool inverted, bool owns) {
+    int x = 44 + 44 * i;
+    jt_oled_text(x, 0, name);
+    jt_oled_text(x + 40 - 8 * length(shown), 8, shown);
+    if (inverted)
+        for (int y = 7; y < 16; y++)
+            for (int k = x + 39 - 8 * length(shown); k < x + 40; k++) jt_oled_pixel(k, y, !jt_oled_get(k, y));
+    block(x, 17, 40, 1);
+    block(x, 16, 1 + v * 39 / (mx ? mx : 1), 2);
+    if (!owns) {
+        int k = x + knob_value(i, mx) * 39 / (mx ? mx : 1);
+        for (int y = 16; y <= 18; y++) jt_oled_pixel(k, y, !jt_oled_get(k, y));
+    }
+}
+
+static void draw_columns(void) {
+    for (int y = 0; y < 16; y += 2) {
+        jt_oled_pixel(41, y, true);
+        jt_oled_pixel(85, y, true);
+    }
+}
+
+/* SELECT held and a knob turned: the reverb's settings, laid out as on the edit page */
+static void draw_room(int track, uint16_t touching) {
+    jt_oled_text(0, 0, "RVRB");
+    draw_columns();
+    for (int i = 0; i < 2; i++) {
+        char buf[4];
+        *number(buf, room[i]) = 0;
+        draw_setting(i, i ? "DAMP" : "DECAY", buf, room[i], 127, false, room_knob[i].owns);
+    }
+    draw_steps(track, touching, 19, 1);
+}
+
 /* Edit page, laid out as the controls lie around the display: SELECT, which turns the
  * category's pages (a dot each), on the left; the cutoff knob (setting a) in the middle; the resonance knob
- * (setting b) on the right. Under each setting a bar up to its value; while a knob waits
- * to be moved, a tick through the bar shows where it points. While a step is held (step >= 0)
+ * (setting b) on the right. While a step is held (step >= 0)
  * its number stands in for the voice and the values are the step's, the automated ones
  * inverted; a setting that cannot be automated shows a dash. */
 static void draw_edit(int track, uint16_t touching, int step, bool full) {
@@ -310,28 +379,18 @@ static void draw_edit(int track, uint16_t touching, int step, bool full) {
     jt_oled_text(0, 0, step >= 0 ? name : SHORT[track]);
     jt_oled_text(0, 8, full ? "FULL" : pg->name);
     for (int i = 0; i < pages; i++) block(i * 3, i == page ? 16 : 17, 2, i == page ? 3 : 1);
-    for (int y = 0; y < 16; y += 2) {
-        jt_oled_pixel(41, y, true);
-        jt_oled_pixel(85, y, true);
-    }
+    draw_columns();
     for (int i = 0; i < 2; i++) {
         int prm = i ? pg->b : pg->a, x = 44 + 44 * i;
         if (prm < 0) continue;
-        int v = val[prm], mx = lxr_param_max(track, prm);
-        char buf[8];
-        const char *shown = lxr_value_text(track, val, prm, buf);
-        jt_oled_text(x, 0, LXR_PARAM_NAME[prm]);
-        if (step >= 0 && !lxr_can_automate(prm)) { jt_oled_text(x + 32, 8, "-"); continue; }
-        jt_oled_text(x + 40 - 8 * length(shown), 8, shown);
-        if (automated >> i & 1)                 /* inverted, with a pixel around the text */
-            for (int y = 7; y < 16; y++)
-                for (int k = x + 39 - 8 * length(shown); k < x + 40; k++) jt_oled_pixel(k, y, !jt_oled_get(k, y));
-        block(x, 17, 40, 1);
-        block(x, 16, 1 + v * 39 / (mx ? mx : 1), 2);
-        if (!knob[i].owns) {
-            int k = x + knob_value(i, mx) * 39 / (mx ? mx : 1);
-            for (int y = 16; y <= 18; y++) jt_oled_pixel(k, y, !jt_oled_get(k, y));
+        if (step >= 0 && !lxr_can_automate(prm)) {
+            jt_oled_text(x, 0, LXR_PARAM_NAME[prm]);
+            jt_oled_text(x + 32, 8, "-");
+            continue;
         }
+        char buf[8];
+        draw_setting(i, LXR_PARAM_NAME[prm], lxr_value_text(track, val, prm, buf), val[prm],
+                     lxr_param_max(track, prm), automated >> i & 1, knob[i].owns);
     }
     draw_steps(track, touching, 19, 1);   /* the playhead under the marks, which reach y 18 */
 }
@@ -457,7 +516,8 @@ int main(void) {
     int sel = LXR_DRUM1, edit = -1, bpm = 126, quiet = 0, last_job = -1;
     float filter[2] = {1.0f, 0.0f};
     uint16_t last_bits = 0, stable = 0, touched = 0, edited = 0, long_held = 0;
-    uint32_t down_since = 0, full_until = 0;
+    uint32_t down_since = 0, full_until = 0, room_until = 0;
+    bool room_open = false;                 /* the knobs were on DECAY and DAMP last time round */
     uint8_t held = 0, leds = 0xFF, fresh = 4, level_set = 0;
     uint8_t voice_used = 0;                 /* voice buttons held in a combination: no tap on release */
     uint8_t was_sel = 0;                    /* voice buttons that were the selected voice when pressed */
@@ -476,6 +536,7 @@ int main(void) {
     boot_screen();
     factory();
     lxr_init();
+    room_set();
     jt_audio_init(render);
     jt_usb_init();
 
@@ -576,7 +637,7 @@ int main(void) {
         }
         if (voice != held_voice) { held_voice = voice; held_since = t; }
         bool shift = select_mode == SEL_SHIFT && (now & 64);
-        if (shift && t - select_since > 250) info_until = t + 200;   /* tempo, swing, pattern */
+        if (shift && t - select_since > 250 && info_until < t + 200) info_until = t + 200;   /* tempo, swing, pattern */
 
         /* voice buttons. Held SELECT: mute. Main page: a press selects the voice; a tap on
          * the voice already selected opens its edit page. Edit page: a tap opens the
@@ -682,6 +743,18 @@ int main(void) {
         int job = edit >= 0 ? edit * 64 + cat * 8 + edit_index(edit) + (on_steps ? 1024 : 0) : -1;
         for (int i = 0; i < 2; i++) {
             knob[i].raw = jt_pot(i ? JT_ADC_RESONANCE : JT_ADC_CUTOFF);
+            if (shift) {                                    /* the reverb; the knobs' job waits */
+                if (!room_open) { room_knob[i].anchor = knob[i].raw; room_knob[i].owns = false; }
+                int d = knob[i].raw - room_knob[i].anchor, val = knob_value(i, 127);
+                if (!room_knob[i].owns && d <= 90 && d >= -90) continue;
+                if (room_knob[i].owns && val == room[i]) continue;
+                room_knob[i].owns = shift_acted = true;
+                room[i] = (uint8_t)val;
+                room_set();
+                room_until = t + 900;
+                continue;
+            }
+            if (room_open && room_knob[i].owns) { knob[i].anchor = knob[i].raw; knob[i].owns = false; }
             if (job != last_job) { knob[i].anchor = knob[i].raw; knob[i].owns = false; knob[i].written = -1; }
             int d = knob[i].raw - knob[i].anchor;
             if (!knob[i].owns && (d > 90 || d < -90)) knob[i].owns = true;
@@ -717,7 +790,8 @@ int main(void) {
                 filter[i] = knob[i].raw >= 4000 ? 1.0f : (float)knob[i].raw * (1.0f / 4000.0f);
             }
         }
-        last_job = job;
+        room_open = shift;
+        if (!shift) last_job = job;
         int shown_step = on_steps & (long_held | edited) ? jt_keyboard_lowest(on_steps) : -1;
         edited &= stable;
         long_held &= stable;
@@ -743,6 +817,7 @@ int main(void) {
         else if (t < cleared_until) draw_clear(cleared, 0, true);
         else if (t < preset_until) draw_preset(preset_shown);
         else if (voice >= 0 && !escape && !(now & 64) && t - held_since > 300) draw_preset(voice);
+        else if (t < room_until && room_until >= info_until) draw_room(track, stable);  /* the later of the two */
         else if (t < info_until) draw_info(bpm);
         else if (edit >= 0) draw_edit(edit, stable, shown_step, t < full_until);
         else draw(sel, stable);

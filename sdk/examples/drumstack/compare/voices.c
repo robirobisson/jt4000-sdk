@@ -34,10 +34,10 @@ int main(int argc, char **argv) {
         lxr_init();
         for (int k = 0; HITS[h].set[k][0] >= 0; k++) lxr_set(HITS[h].voice, HITS[h].set[k][0], HITS[h].set[k][1]);
         for (int d = 0; d < LXR_VOICES; d++) { vc[d].shape_smooth = vc[d].shape; vc[d].vol_smooth = vc[d].vol; }
-        for (int b = 0; b < 4; b++) { float tmp[BLOCK] = {0}; lxr_render(tmp, BLOCK); }   /* settle */
+        for (int b = 0; b < 4; b++) { float tmp[BLOCK] = {0}; lxr_render(tmp, tmp, BLOCK); }   /* settle */
         lxr_trigger(HITS[h].voice, 127, HITS[h].open);
         memset(buf, 0, sizeof buf);
-        for (int i = 0; i < n; i += BLOCK) lxr_render(buf + i, BLOCK);
+        for (int i = 0; i < n; i += BLOCK) { float send[BLOCK] = {0}; lxr_render(buf + i, send, BLOCK); }
         char path[512];
         snprintf(path, sizeof path, "%s/%s_%s.f32", dir, HITS[h].name, tag);
         FILE *f = fopen(path, "wb");

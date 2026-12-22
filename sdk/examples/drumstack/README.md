@@ -21,6 +21,7 @@ settings.
 | hold a key, turn **SELECT** | the step's level, 1 to 5 (hat: 1 to 4 closed, 5 open). Below 1 the step is off; turned up from off it is on at level 1 | the same |
 | hold **SELECT**, press a voice button | mute / unmute the voice | the same: the button's voice |
 | hold **SELECT**, turn | swing | the same |
+| hold **SELECT**, turn a knob | the reverb all voices share: DECAY (cutoff knob), DAMP (resonance knob) | the same |
 | hold **SELECT**, touch a key | go to that pattern at the end of the bar | the same |
 | hold **SELECT** and the current pattern's key, tap another key | copy the pattern there, after a question (below) | the same |
 | hold a voice button, touch a key | load sound preset 1 to 16 into the button's voice (below); while the sequencer is stopped, the voice plays once | the same: the button's voice |
@@ -63,7 +64,7 @@ are kept when you leave, so the next voice opens on the same kind of page.
 | **FILTER** | FILT: CUT, RESO · FILT: TYPE, DRIVE | the same | the same |
 | **AMP** | AMP: ATTCK, DECAY · AMP: SLOPE · PITCH: AMNT, DECAY · PITCH: SLOPE | AMP · AMP: SLOPE, REPT · PITCH · PITCH | AMP · AMP: SLOPE, REPT (hat: SLOPE, OPEN) |
 | **ARP** | CLICK: TYPE, TUNE · CLICK: LEVEL | the same | the same |
-| **SETTINGS** | LEVEL: VOL, VELO · FX: DIST, DECIM · VMOD: AMNT, DEST | the same | the same |
+| **SETTINGS** | LEVEL: VOL, VELO · VMOD: AMNT, DEST · FX: DECIM, DIST · RVRB: SEND | the same | the same |
 
 On the AMP pages the knobs keep their jobs: the cutoff knob sets the attack (AMP) or the
 amount (PITCH) on the first page and the slope on the second; the resonance knob sets the
@@ -114,6 +115,29 @@ step's number in place of the voice and the step's values, the automated ones in
   FULL in place of the page name and the value is not stored.
 
 The LXR automates two settings per step; drumstack's lists are its own.
+
+### Reverb
+
+![SELECT held: the reverb's DECAY and DAMP](../../../docs/assets/shots/drumstack-reverb.png)
+
+One reverb for all voices, the SDK's `jt_reverb_t`. Each voice has its own **SEND** (SETTINGS,
+RVRB page), 0..127: how much of it goes to the reverb, after its volume, distortion and
+decimation. All sends are 0 at start-up; loading a sound preset leaves SEND as it is. SEND can
+be automated per step, and it is a target of the LFOs and of the velocity target.
+
+Hold **SELECT** and turn a knob, on either page, to set the reverb itself. The display shows
+both settings while they change. A knob does nothing until it has moved about 90 of 4095, and
+the job it had before waits until it is moved again. **SELECT** tapped without a knob leaves
+the knobs as they were.
+
+| Setting | Knob | At start-up | Values |
+|---|---|---|---|
+| DECAY | cutoff | 40 | 0..127: the tail falls by 60 dB in 0.5 s (0), 0.7 s (40), 1.2 s (80), 3.7 s (127), at DAMP 0 |
+| DAMP | resonance | 50 | 0..127: how fast the tail loses its highs; at 127 it is also up to a third shorter |
+
+DECAY and DAMP belong to no pattern and cannot be automated. At SEND 127 a snare's tail is
+about 6 dB below the snare. The tail goes through the analog filter with the rest of the mix,
+so a closed filter darkens it as well. The reverb runs at 16 kHz and holds nothing above 8 kHz.
 
 ### Decimation
 
@@ -218,8 +242,7 @@ The kits were chosen from their settings, not by ear: none uses the LXR's sample
 oscillator, and each loses little without the LXR's master FX. 11 of the
 16 use the master FX on the LXR, so they sound drier here.
 
-A preset holds every setting drumstack has for its voice, and one it keeps without playing
-it yet: **FXSND** (whether the voice goes to the LXR's FX bus). Of the 96 sounds, only the
+A preset holds every setting drumstack has for its voice except SEND. Of the 96 sounds, only the
 MillsBel and Steelbar cymbals set a velocity target (attack), both with amount 0. A kit's
 LFO or velocity target on another voice, or on a
 setting drumstack lacks (pan), is dropped, since a preset is loaded into one voice alone:
@@ -260,8 +283,8 @@ The LXR has one master effect slot (`FxBus.c`); each voice is sent to it by sett
 output to FX. The slot holds one of: **drive** (tube, fold or clip), **ring modulator**,
 **compressor** or **delay** (normal or ping-pong), with a dry/wet mix and up to four
 settings. A plate reverb is in the source but switched off (`USE_REVERB 0` in `FxBus.h`).
-drumstack has none of them; the presets keep each voice's send (FXSND) but not the kit's
-effect settings.
+drumstack has none of them, and the presets keep neither the kit's effect settings nor
+which voices it sends there. Drumstack's reverb is its own (see Reverb).
 
 ## Differences from the LXR
 
@@ -288,7 +311,7 @@ levels. On the synth they also lose highs on the way out: holding each sample fo
 costs 3 dB at 10 kHz and 6 dB at 14 kHz, and the analog filter (cutoff knob) comes after
 that. With the cutoff knob below fully open, the hats lose most of their level.
 
-The firmware is 94 KiB of the 96 KiB flash with the presets: about 2 KB is free. `main.c` is
+The firmware is 95.4 KiB of the 96 KiB flash with the presets: about 590 bytes are free. `main.c` is
 compiled for size, which saves 2 KB; the voices in `lxr.c` are compiled for speed.
 
 ### jt_osc for saw, square and triangle: tried and rejected
@@ -366,8 +389,9 @@ model soft-clips again. With every setting at its maximum the output clips.
 ## CPU load
 
 The six voices are computed in every block, sounding or not. The simulator's estimate of
-the worst audio block: 57 % of the 2 ms with the factory patterns, 65 % when all six voices
-change nearly every setting on the same step (the other examples are at 23 to 30 %). The `jt_osc` version needed up to 72 %.
+the worst audio block: 66 % of the 2 ms with the factory patterns, 72 % when all six voices
+change nearly every setting on the same step (the other examples are at 23 to 30 %). The
+reverb takes 7 % at any SEND, 0 included.
 
 ## Files
 

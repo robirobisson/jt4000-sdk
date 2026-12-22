@@ -42,8 +42,9 @@ enum {
      * 16 kHz down to 62.5 Hz).
      * VAMT, VDEST: the velocity target: at each hit, velocity moves one setting of the voice
      * around its stored value by up to VAMT (VDEST: its place in the list, 0: none).
-     * Kept from the presets with no effect yet: the send to the LXR's FX bus (0, 1). */
-    P_DECIM, P_VAMT, P_VDEST, P_FXSEND,
+     * SEND: how much of the voice goes to the reverb, after its volume. Drumstack's own (the
+     * LXR sends a voice to its FX bus or not); no preset sets it. */
+    P_DECIM, P_VAMT, P_VDEST, P_SEND,
     LXR_PARAMS
 };
 
@@ -81,6 +82,8 @@ void lxr_trigger(int voice, int velocity, int open);    /* velocity 1..127; open
 int lxr_preset_count(void);
 const char *lxr_preset_name(int n);
 void lxr_preset(int voice, int n);          /* main loop, with interrupts off */
-void lxr_render(float *out, int n);         /* audio interrupt: adds n samples, -1..1 per voice */
+/* audio interrupt: adds n samples, -1..1 per voice, to out, and each voice's SEND of them
+ * to send */
+void lxr_render(float *out, float *send, int n);
 
 #endif
