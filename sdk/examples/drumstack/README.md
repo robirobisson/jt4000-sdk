@@ -103,6 +103,25 @@ Micro the same firmware uses USB only.
   from USB are not sent back.
 - Two programs that both send clock to drumstack's USB port add up: it cannot tell them apart.
 
+drumstack sends over USB (the JT-4000M's socket is an input only):
+
+| Message | When |
+|---|---|
+| notes 36 to 42, channel 10 | every step that plays, and every hit played on the synth; velocities 40, 57, 80, 100 and 127 for the levels 1 to 5, the open hat (note 42) 100. Note off after 50 ms, or at the voice's next hit |
+| clock | while no clock comes in, also when stopped |
+| start, stop | **SELECT**, while no clock comes in |
+
+- Notes that come in are not sent back, and muted voices send nothing.
+- Start goes out right before the tick and the notes of step 1. Swing delays notes, not the clock.
+- A start or stop that comes in is not sent back, but one from the socket is passed on.
+- drumstack plays from power-on, before the computer sees it. A program that waits for a start
+  needs **SELECT** twice: stop, play.
+- A program must either send clock to drumstack or follow its clock, not both: drumstack stops
+  its clock as soon as one comes in.
+
+Measured on a JT-4000M (2026-12-22): the clock arrives at the computer at 126.02 BPM for 126,
+each tick within 1.5 ms of an even grid.
+
 The clock is read in the audio interrupt, every 2 ms. Measured on a JT-4000M (2026-12-22): with
 clock from a computer over USB at 90, 126.4 and 174 BPM, a step was reported back 0.3 to 4.6 ms
 after its tick was sent, the median below 2 ms; with a device at the socket, 0 to 1.6 ms after
@@ -343,7 +362,7 @@ levels. On the synth they also lose highs on the way out: holding each sample fo
 costs 3 dB at 10 kHz and 6 dB at 14 kHz, and the analog filter (cutoff knob) comes after
 that. With the cutoff knob below fully open, the hats lose most of their level.
 
-The firmware is 90.6 KiB of the 96 KiB flash with the presets: about 5.4 KB are free. `main.c` is
+The firmware is 90.8 KiB of the 96 KiB flash with the presets: about 5.2 KiB are free. `main.c` is
 compiled for size, which saves 2 KB; the voices in `lxr.c` are compiled for speed.
 
 ### jt_osc for saw, square and triangle: tried and rejected

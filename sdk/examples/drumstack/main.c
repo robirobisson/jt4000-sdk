@@ -41,6 +41,8 @@
  *                            four from USB are ignored
  *   notes 36 to 41 (C1..F1)  play the six voices, 42 (F#1) the open hat, at their velocity
  *   Everything that arrives at the socket goes out over USB.
+ * MIDI out, over USB: the same notes, on channel 10, for every hit but those that came in as
+ *   notes; clock, and start and stop for SELECT, while no clock comes in.
  *
  * Lights. Main page: a voice's button flashes when it plays; the selected voice's is lit
  * and goes dark when it plays. Edit page: the open category's button is lit.
@@ -172,22 +174,25 @@ static volatile bool playing = true;
 static volatile int pattern, queued = -1;
 static volatile float step_samples = 3809.0f, swing;
 static volatile uint8_t audition[TRACKS];   /* from the main loop: 0, or a level 1..5 to play */
-static struct { float left; int step; } seq = {.step = -1};
+static volatile bool select_tapped;         /* from the main loop: play / stop */
+static struct { float left; int step; } seq = {.step = -1};    /* left: samples to drumstack's next tick */
 
-/* MIDI clock: 24 ticks a quarter note, 6 a step. All of it runs in render(), every 2 ms: a
+/* The steps follow a clock of 24 ticks a quarter note, 6 a step: the one that comes in over
+ * MIDI, or else drumstack's own, which goes out. All of it runs in render(), every 2 ms: a
  * turn of the main loop takes up to 40 ms on the synth, and a tick at 120 BPM lasts 21. Times
- * are audio blocks. A clock is gone when no tick came for CLOCK_GONE; the steps then go on at
- * its last tempo. */
+ * are audio blocks. A clock is gone when no tick came for CLOCK_GONE; drumstack's own then
+ * goes on at its last tempo. */
 #define CLOCK_GONE 250                      /* 500 ms */
 static struct {
     uint16_t at[24];                        /* when the last 24 ticks came */
     uint32_t last, socket_last;
     int n;                                  /* ticks since this clock appeared; 0: none yet */
     float beat;                             /* blocks per quarter note, over the last 24 ticks */
-    float late;                             /* samples until a swung step plays, below 0: none waits */
+    float late;                             /* samples until a swung step plays, 0: none waits */
     uint8_t phase, stopped_at;              /* ticks into the step: now, and at the last stop */
     bool socket, socket_heard;              /* the clock in use is the socket's */
-} clk = {.late = -1.0f};
+    bool placed;                            /* start or continue has set the phase of the next tick */
+} clk;
 static bool clock_live(void) { return clk.n && audio_blocks - clk.last < CLOCK_GONE; }
 
 /* The reverb (jt_dsp.h) all voices share, each at its SEND. DECAY and DAMP, 0..127, are the
@@ -225,33 +230,61 @@ static void hit(int voice, int velocity, int open, int list) {
     fired |= (uint8_t)(1u << voice);
 }
 
+#define FIRST_NOTE 36                       /* the LXR's notes: one per voice, the open hat after them */
+#define NOTE_BLOCKS 25                      /* 50 ms from note on to note off */
+static struct { uint8_t note, left; } sent[TRACKS];     /* the notes that wait for their note off */
+
+/* Dropped, not queued, while no computer is connected */
+static void usb_out(uint8_t status, uint8_t d1, uint8_t d2) {
+    uint8_t ev[4] = {status >> 4, status, d1, d2};
+    jt_midi_send_event(ev);
+}
+
+static void note_off(int voice) {
+    if (sent[voice].left) usb_out(0x89, sent[voice].note, 64);
+    sent[voice].left = 0;
+}
+
 static void play(int voice, int level, int list) {
     /* Levels 2, 4 and 5 are the velocities of the earlier soft, normal and accent; 1 and 3
      * sit between, about 3, 3, 2 and 2 dB apart. The open hat plays at level 4's velocity. */
     static const uint8_t VELOCITY[LEVELS + 1] = {0, 40, 57, 80, 100, 127};
     if (level > LEVELS) level = LEVELS;
     bool open = voice == LXR_HAT && level == LEVELS;
-    hit(voice, VELOCITY[open ? LEVELS - 1 : level], open, list);
+    int velocity = VELOCITY[open ? LEVELS - 1 : level];
+    hit(voice, velocity, open, list);
+    note_off(voice);
+    sent[voice].note = (uint8_t)(FIRST_NOTE + (open ? TRACKS : voice));
+    sent[voice].left = NOTE_BLOCKS;
+    usb_out(0x99, sent[voice].note, (uint8_t)velocity);
 }
 
 static void next_step(void) {
     seq.step = (seq.step + 1) & (STEPS - 1);
     if (seq.step == 0 && queued >= 0) { pattern = queued; queued = -1; }
-    seq.left += step_samples * (seq.step & 1 ? 1.0f - swing : 1.0f + swing);
     for (int t = 0; t < TRACKS; t++) {
         uint8_t v = pat[pattern][t][seq.step];
         if (v && !(mute >> t & 1)) play(t, v, auto_of[pattern][t][seq.step]);
     }
 }
 
-static void clock_step(void) {
-    seq.left = 0.0f;                        /* next_step() sets it: when the next is due without clock */
-    clk.late = -1.0f;
-    next_step();
+/* A tick of either clock. at: when, in samples from now, 0 or below */
+static void tick(float at) {
+    if (clk.phase == 0 && playing) {        /* a step; an odd one waits for its swing */
+        float late = seq.step < 0 || (seq.step & 1) ? 0.0f : at + swing * step_samples;
+        if (late > 0.0f) clk.late = late;
+        else next_step();
+    }
+    clk.phase = (uint8_t)((clk.phase + 1) % 6);
+    clk.placed = false;
 }
 
 static void clock_tick(bool socket) {
-    if (!clock_live() || clk.socket != socket) { clk.n = 0; clk.phase = 0; clk.socket = socket; }
+    if (!clock_live() || clk.socket != socket) {
+        clk.n = 0;
+        clk.socket = socket;
+        if (!clk.placed) clk.phase = 0;
+    }
     int have = clk.n < 24 ? clk.n : 24;     /* ticks to measure over: a quarter note, sooner fewer */
     if (have >= 3) {
         clk.beat = (float)(uint16_t)(audio_blocks - clk.at[(clk.n - have) % 24]) * 24.0f / (float)have;
@@ -260,12 +293,8 @@ static void clock_tick(bool socket) {
     clk.at[clk.n % 24] = (uint16_t)audio_blocks;
     clk.last = audio_blocks;
     if (++clk.n == 48) clk.n = 24;          /* the same place in at[], and still enough to measure */
-    if (clk.phase == 0 && playing) {        /* a step; an odd one waits for its swing */
-        float late = seq.step & 1 ? 0.0f : swing * step_samples;
-        if (seq.step < 0 || late < 1.0f) clock_step();
-        else clk.late = late;
-    }
-    clk.phase = (uint8_t)((clk.phase + 1) % 6);
+    seq.left = 0.0f;                        /* should this clock go, drumstack's own is due */
+    tick(0.0f);
 }
 
 /* Start, continue: the next tick plays the step. If none comes in 100 ms, there is no clock:
@@ -274,7 +303,7 @@ static void transport(uint8_t status, int position) {
     if (status == 0xFC) {
         if (playing) clk.stopped_at = clk.phase;
         playing = false;
-        clk.late = -1.0f;
+        clk.late = 0.0f;
         return;
     }
     if (status == 0xFA) position = 0;
@@ -282,12 +311,21 @@ static void transport(uint8_t status, int position) {
     if (status == 0xF2) return;             /* song position, in steps: continue follows */
     if (playing && status == 0xFB) return;
     clk.phase = clk.stopped_at;
-    clk.late = -1.0f;
+    clk.placed = true;
+    clk.late = 0.0f;
     seq.left = SR * 0.1f;
     playing = true;
 }
 
-#define FIRST_NOTE 36                       /* the LXR's notes: one per voice, the open hat after them */
+/* SELECT. Under a clock that comes in, play waits for its next 16th and nothing is sent */
+static void play_stop(void) {
+    bool own = !clock_live();
+    if (playing) transport(0xFC, 0);
+    else if (own) { transport(0xFA, 0); seq.left = 0.0f; }
+    else { seq.step = -1; playing = true; }
+    if (own) usb_out(playing ? 0xFA : 0xFC, 0, 0);
+}
+
 static void midi_poll(void) {
     uint8_t ev[4];
     while (jt_midi_get(ev)) {
@@ -298,10 +336,10 @@ static void midi_poll(void) {
             int v = ev[2] - FIRST_NOTE;
             if (v >= 0 && v <= TRACKS) hit(v < TRACKS ? v : LXR_HAT, ev[3], v == TRACKS, 0);
         }
-        bool tick = kind == 0xF && ev[1] == 0xF8;
-        if (tick && socket) { clk.socket_last = audio_blocks; clk.socket_heard = true; }
+        bool is_tick = kind == 0xF && ev[1] == 0xF8;
+        if (is_tick && socket) { clk.socket_last = audio_blocks; clk.socket_heard = true; }
         if (!socket && clk.socket_heard && audio_blocks - clk.socket_last < CLOCK_GONE) continue;
-        if (tick) clock_tick(socket);
+        if (is_tick) clock_tick(socket);
         else if (kind == 0xF && ev[1] >= 0xFA && ev[1] <= 0xFC) transport(ev[1], 0);
         else if (kind == 3 && ev[1] == 0xF2) transport(0xF2, ev[2] | ev[3] << 7);
     }
@@ -312,12 +350,20 @@ static void midi_poll(void) {
 static void render(int16_t *out, int n) {
     float mix[JT_AUDIO_BLOCK], send[JT_AUDIO_BLOCK];
     audio_blocks++;
+    if (clk.late > 0.0f && (clk.late -= (float)n) <= 0.0f) { clk.late = 0.0f; next_step(); }
+    for (int t = 0; t < TRACKS; t++)
+        if (sent[t].left == 1) note_off(t);
+        else if (sent[t].left) sent[t].left--;
+    if (select_tapped) { select_tapped = false; play_stop(); }
     midi_poll();
-    if (clock_live()) {
-        if (clk.late >= 0.0f && (clk.late -= (float)n) < 0.0f) clock_step();
-    } else if (playing) {
+    if (!clock_live()) {
         seq.left -= (float)n;
-        while (seq.left <= 0.0f) next_step();
+        while (seq.left <= 0.0f) {
+            float at = seq.left;
+            seq.left += step_samples * (1.0f / 6.0f);
+            usb_out(0xF8, 0, 0);            /* before the notes of its step */
+            tick(at);
+        }
     }
     for (int t = 0; t < TRACKS; t++)
         if (audition[t]) { play(t, audition[t], 0); audition[t] = 0; }
@@ -745,10 +791,7 @@ int main(void) {
         if (released & 64) {                                /* a tap: leave edit, or play / stop */
             if (select_mode == SEL_SHIFT && !shift_acted && t - select_since < 500) {
                 if (edit >= 0) { sel = edit; edit = -1; }
-                else {
-                    if (!playing) { seq.step = -1; seq.left = 0.0f; }     /* under clock: the next step */
-                    playing = !playing;
-                }
+                else select_tapped = true;
             }
             if (select_mode == SEL_ON_STEP) {               /* a tap on held steps */
                 jt_irq_off();
