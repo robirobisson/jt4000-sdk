@@ -172,7 +172,8 @@ SDK image detects it at start-up, moves the display's data/command line to the J
 and delivers the socket's MIDI through `jt_midi_get`. This is built from the JT-4000M's stock
 firmware and runs in the simulator (`tools/emu.py --board m`). On a JT-4000M, `boardcheck`
 detected the synth, and its display, touch keys, knobs, USB MIDI and MIDI socket (notes and
-clock) worked (2026-12-17). The other examples use the same code and have not been run on one.
+clock) worked (2026-12-17), and `drumstack` followed clock at its socket (2026-12-22). The other
+examples use the same code and have not been run on one.
 `tools/flash.py` refuses to put one synth's stock firmware on the other.
 
 ## Safety and recovery

@@ -13,7 +13,7 @@ settings.
 |---|---|---|
 | tap **OSC**, **LFO**, **FILTER**, **AMP**, **ARP**, **SETTINGS** | select DRUM 1, DRUM 2, DRUM 3, SNARE, CYMBAL or HAT: its steps on the keys. Tap the selected voice again: edit it | open the category printed on the button (below) |
 | **SELECT** tap | play / stop | back to the main page |
-| turn **SELECT** | tempo | page, within the category |
+| turn **SELECT** | tempo (while there is no MIDI clock) | page, within the category |
 | knobs | the analog filter over the whole mix: cutoff, resonance | the page's two settings, 0..127 |
 | tap a key | add a step, or remove the one there, when the key is let go; held for 0.3 s it changes nothing | the same, for the voice being edited |
 | hold a key, turn a knob | (the analog filter) | automate: the page's setting takes the knob's value on that step only (below) |
@@ -76,6 +76,37 @@ pitch envelope amount. MODE: FM or MIX of the two oscillators. M1, M2: the cymba
 hat's two modulating oscillators. REPT: repeats (snare roll, cymbal). OPEN: the open hat's
 decay. CLICK TYPE, TUNE, LEVEL: the transient sample, its pitch, its level. VELO: whether
 the step level sets the voice's level.
+
+### MIDI
+
+drumstack listens on USB and, on a JT-4000M, on the MIDI socket, on every channel. On a JT-4000
+Micro the same firmware uses USB only.
+
+| Message | Effect |
+|---|---|
+| clock | sets the tempo and plays the steps, 6 ticks each |
+| start | from step 1, on the next tick. Without a clock: after 100 ms, at drumstack's own tempo |
+| stop, continue | stop; go on where it stopped |
+| song position | continue starts at that step of the pattern |
+| notes 36 to 41 | DRUM 1, DRUM 2, DRUM 3, SNARE, CYMBAL, HAT closed, at the note's velocity |
+| note 42 | HAT open |
+
+- Note 36 is C1 where middle C (60) is called C3; other makers call it C2. These are the notes
+  the LXR lists for its voices. A note also plays a muted voice, and without step automation.
+- While the socket has clock, clock, start, stop, continue and song position from USB are ignored;
+  notes from USB still play. 500 ms after the socket's last tick, USB's clock counts.
+- The display shows `DIN` (socket) or `USB` instead of `BPM` while a clock is there, and shows
+  itself for a moment when one comes or goes. Swing works under clock too. If the clock
+  disappears while playing, drumstack goes on at its last tempo after 500 ms.
+- **SELECT** plays and stops under clock too: play starts step 1 on the clock's next 16th.
+- Everything that arrives at the socket goes out over USB, clock and SysEx included. Messages
+  from USB are not sent back.
+- Two programs that both send clock to drumstack's USB port add up: it cannot tell them apart.
+
+The clock is read in the audio interrupt, every 2 ms. Measured on a JT-4000M (2026-12-22): with
+clock from a computer over USB at 90, 126.4 and 174 BPM, a step was reported back 0.3 to 4.6 ms
+after its tick was sent, the median below 2 ms; with a device at the socket, 0 to 1.6 ms after
+the tick came out of USB.
 
 ### Copying a pattern
 
@@ -294,8 +325,9 @@ its sine from an 8 KB table. drumstack uses:
 
 - **sine**: the SDK's `jt_osc`. It measured the same as the LXR's table: aliasing below
   −87 dB up to 880 Hz, −62 dB at 3.5 to 7 kHz (the LXR: −85 to −92 dB).
-- **saw, square, triangle**: the LXR's own tables, but only tables 4 to 10 (43 KB,
-  `wavetables.h`). Below 440 Hz the LXR's table index wraps round to table 4, so it never
+- **saw, square, triangle**: the LXR's own tables, but only tables 4 to 10 (36 KB,
+  `wavetables.h`; the second half of each saw table is its first half backwards with the sign turned,
+  so it is not stored). Below 440 Hz the LXR's table index wraps round to table 4, so it never
   reads tables 0 to 3.
 
 The voice filters keep each cutoff's frequency in Hz, up to 14.4 kHz. The LXR's filter
@@ -311,7 +343,7 @@ levels. On the synth they also lose highs on the way out: holding each sample fo
 costs 3 dB at 10 kHz and 6 dB at 14 kHz, and the analog filter (cutoff knob) comes after
 that. With the cutoff knob below fully open, the hats lose most of their level.
 
-The firmware is 95.4 KiB of the 96 KiB flash with the presets: about 500 bytes are free. `main.c` is
+The firmware is 90.6 KiB of the 96 KiB flash with the presets: about 5.4 KB are free. `main.c` is
 compiled for size, which saves 2 KB; the voices in `lxr.c` are compiled for speed.
 
 ### jt_osc for saw, square and triangle: tried and rejected
@@ -393,8 +425,8 @@ the worst audio block: 66 % of the 2 ms with the factory patterns, 72 % when all
 change nearly every setting on the same step (the other examples are at 23 to 30 %). The
 reverb takes 7 % at any SEND, 0 included.
 
-Measured on the synth (2026-12-22, factory pattern 1), the audio interrupt takes 74 %. The main
-loop runs in the rest, so the busy waits of the I2C and display drivers take four times their
+Measured on the synth (2026-12-22, factory pattern 1), the audio interrupt takes 74 %; its worst
+block with MIDI clock running takes 77.5 %. The main loop runs in the rest, so the busy waits of the I2C and display drivers take four times their
 length. A turn of the loop takes 17 ms, up to 40 ms when the picture and a button light change;
 it was 47 to 86 ms before the buttons' bus was run faster and unchanged pictures were skipped,
 and the two presses of a quick double click then read as one.

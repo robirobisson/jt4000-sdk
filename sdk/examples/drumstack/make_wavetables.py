@@ -3,7 +3,9 @@
 The LXR has 11 tables per wave, one per octave, 1024 int16 samples each. It picks one from
 the pitch with (12 * log2(hz / 440) + 70) / 12, rounded down, and below 440 Hz that
 gives table 4 (the uint8_t index wraps), so tables 0 to 3 are never read. This keeps
-tables 4 to 10 unchanged: 3 waves x 7 tables x 2 KB = 43 KB of flash.
+tables 4 to 10 unchanged. The saw's second half is its first half backwards with the sign
+turned (sample 1024 - i = -sample i, in every table), so only samples 0 to 512 are stored:
+7 KB for the saw and 14 KB each for the square and the triangle.
 
     uv run examples/drumstack/make_wavetables.py <lxr-desktop-app>/Core/Src/Soundengine/DSPAudio/wavetable.c
 
@@ -15,6 +17,7 @@ import sys
 from pathlib import Path
 
 FIRST, TABLES, LENGTH = 4, 11, 1024
+HALF = LENGTH // 2 + 1
 WAVES = [("sawTable", "WT_SAW"), ("recTable", "WT_REC"), ("triTable", "WT_TRI")]
 
 
@@ -44,12 +47,19 @@ def main() -> None:
         f"#define WT_FIRST {FIRST}",
         f"#define WT_COUNT {TABLES - FIRST}",
         f"#define WT_LEN {LENGTH}",
+        f"#define WT_SAW_LEN {HALF}      /* the rest: sample WT_LEN - i = -sample i */",
     ]
     for src, dst in WAVES:
-        lines.append(f"static const int16_t {dst}[WT_COUNT][WT_LEN] = {{")
+        saw = dst == "WT_SAW"
+        size = "WT_SAW_LEN" if saw else "WT_LEN"
+        lines.append(f"static const int16_t {dst}[WT_COUNT][{size}] = {{")
         for i, table in enumerate(load(text, src)[FIRST:], FIRST):
+            if saw:
+                if any(table[k] != -table[-k % LENGTH] for k in range(LENGTH)):
+                    sys.exit(f"{src} table {i} is not odd: half of it is not enough")
+                table = table[:HALF]
             lines.append(f"    {{ /* table {i} */")
-            for k in range(0, LENGTH, 16):
+            for k in range(0, len(table), 16):
                 lines.append(
                     "        " + ",".join(str(v) for v in table[k : k + 16]) + ","
                 )
@@ -58,7 +68,7 @@ def main() -> None:
     lines += ["#endif", ""]
     Path(__file__).with_name("wavetables.h").write_text("\n".join(lines))
     print(
-        f"wavetables.h: {len(WAVES)} waves x {TABLES - FIRST} tables x {LENGTH} samples"
+        f"wavetables.h: {len(WAVES)} waves x {TABLES - FIRST} tables x {LENGTH} samples (saw: {HALF})"
     )
 
 

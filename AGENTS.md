@@ -218,8 +218,9 @@ and a display routine that is fast in the simulator might still be slow on hardw
 `--board m` simulates a JT-4000M: the display's data/command line is on PB0, and
 `midi=903c64` in a `--script` puts those bytes into its MIDI socket. Run a firmware that
 touches pins or MIDI on both boards. The log names the reason when socket bytes are lost
-(wrong pin mode, baud rate, DMA not set up). Only `boardcheck` has run on a real JT-4000M
-(2026-12-17: detection, display, keys, knobs, USB and socket MIDI worked); a firmware that uses the
+(wrong pin mode, baud rate, DMA not set up). Only `boardcheck` (2026-12-17: detection, display,
+keys, knobs, USB and socket MIDI worked) and `drumstack` (2026-12-22: clock at the socket, thru
+to USB) have run on a real JT-4000M; a firmware that uses the
 socket or pins differently is untested there: say so when you report.
 
 Write a register with an unconditional store. `if (m) GPIOB->BSRR = x; else GPIOA->BSRR = y;`

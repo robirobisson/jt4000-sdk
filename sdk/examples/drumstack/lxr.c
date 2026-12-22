@@ -97,10 +97,19 @@ static void osc_freq(osc_t *o) {        /* osc_setFreq: once per block */
 #ifdef LXR_TABLES
 /* The LXR's table read (calcNextOscSampleBlock): linear between two of 1024 points, in
  * 16-bit integers with its casts, which wrap at the saw's jump as they do on the LXR. */
-static float table_read(const int16_t *t, uint32_t ph) {
-    uint32_t itg = ph >> 22, frac = ph & 0x3FFFFF;
-    int16_t a = t[itg], b = t[(itg + 1) & 0x3FF];
+static float table_mix(int16_t a, int16_t b, uint32_t ph) {
+    uint32_t frac = ph & 0x3FFFFF;
     return (float)(int16_t)(a + (int16_t)(((int64_t)(b - a) * frac) >> 22)) * (1.0f / 32768.0f);
+}
+static float table_read(const int16_t *t, uint32_t ph) {
+    uint32_t i = ph >> 22;
+    return table_mix(t[i], t[(i + 1) & 0x3FF], ph);
+}
+/* The saw's table is stored up to its middle; the rest is that backwards, sign turned. */
+static float saw_read(const int16_t *t, uint32_t ph) {
+    uint32_t i = ph >> 22;
+    if (i < 512) return table_mix(t[i], t[i + 1], ph);
+    return table_mix((int16_t)-t[1024 - i], (int16_t)-t[1023 - i], ph);
 }
 #endif
 
@@ -112,8 +121,8 @@ static float shape(const osc_t *o, int wave, uint32_t ph) {
     return lxr_table_wave(wave, ph, o->hz);
 #else
 #ifdef LXR_TABLES
-    if (wave != SINE)
-        return table_read((wave == TRI ? WT_TRI : wave == SAW ? WT_SAW : WT_REC)[o->table], ph);
+    if (wave == SAW) return saw_read(WT_SAW[o->table], ph);
+    if (wave != SINE) return table_read((wave == TRI ? WT_TRI : WT_REC)[o->table], ph);
 #endif
     jt_osc_t j;
     j.inc = (float)o->inc * (1.0f / PHASE_ONE);
