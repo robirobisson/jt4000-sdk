@@ -13,6 +13,7 @@
 #ifndef LXR_H
 #define LXR_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 enum { LXR_DRUM1, LXR_DRUM2, LXR_DRUM3, LXR_SNARE, LXR_CYMBAL, LXR_HAT, LXR_VOICES };
@@ -49,8 +50,8 @@ enum {
 extern const char *const LXR_PARAM_NAME[LXR_PARAMS];
 uint8_t lxr_param_max(int voice, int p);
 /* A setting's value as shown: a name (waves, filters, LFO targets), a rate in Hz, or the
- * number. buf holds at least 6 characters. */
-const char *lxr_value_text(int voice, int p, char *buf);
+ * number. val: all the voice's values (lxr_values). buf holds at least 6 characters. */
+const char *lxr_value_text(int voice, const uint8_t *val, int p, char *buf);
 void lxr_tempo(float bpm);                  /* for LFOs synced to the tempo */
 void lxr_seed(uint32_t seed);               /* the random LFO wave */
 /* The analog filter (jt_filter's 0..1000): the knobs' values from the main loop, and the
@@ -68,12 +69,18 @@ const lxr_page_t *lxr_page(int voice, int cat, int k);   /* the k-th page of a c
 void lxr_init(void);
 void lxr_set(int voice, int p, int v);      /* main loop, with interrupts off; v is 0..lxr_param_max() */
 uint8_t lxr_get(int voice, int p);
-void lxr_trigger(int voice, int velocity, int open);
+const uint8_t *lxr_values(int voice);       /* all of them, by P_ number */
+/* Step automation: play the voice with these LXR_PARAMS values instead of its own, until
+ * the next call. lxr_set and lxr_get keep to the voice's own. The two targets and the
+ * LFO's voice cannot differ from the voice's (lxr_can_automate). */
+bool lxr_can_automate(int p);
+void lxr_use(int voice, const uint8_t *val);    /* audio interrupt, before lxr_trigger */
+void lxr_trigger(int voice, int velocity, int open);    /* velocity 1..127; open: the hat's open decay */
 /* Sound presets: preset n of a voice is that voice's sound in one of 16 LXR-02 kits
  * (make_presets.py writes presets.h; without it there are none). */
 int lxr_preset_count(void);
 const char *lxr_preset_name(int n);
-void lxr_preset(int voice, int n);          /* main loop, with interrupts off */   /* velocity 1..127; open: the hat's open decay */
+void lxr_preset(int voice, int n);          /* main loop, with interrupts off */
 void lxr_render(float *out, int n);         /* audio interrupt: adds n samples, -1..1 per voice */
 
 #endif

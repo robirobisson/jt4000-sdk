@@ -15,13 +15,15 @@ settings.
 | **SELECT** tap | play / stop | back to the main page |
 | turn **SELECT** | tempo | page, within the category |
 | knobs | the analog filter over the whole mix: cutoff, resonance | the page's two settings, 0..127 |
-| touch a key | add a step, or remove the one there | the same, for the voice being edited |
-| hold a key, turn **SELECT** | the step's level, 1 to 5 (hat: 1 to 4 closed, 5 open) | the same |
+| tap a key | add a step, or remove the one there, when the key is let go; held for 0.3 s it changes nothing | the same, for the voice being edited |
+| hold a key, turn a knob | (the analog filter) | automate: the page's setting takes the knob's value on that step only (below) |
+| hold a key, tap **SELECT** | remove the step's automation | the same |
+| hold a key, turn **SELECT** | the step's level, 1 to 5 (hat: 1 to 4 closed, 5 open). Below 1 the step is off; turned up from off it is on at level 1 | the same |
 | hold **SELECT**, press a voice button | mute / unmute the voice | the same: the button's voice |
 | hold **SELECT**, turn | swing | the same |
 | hold **SELECT**, touch a key | go to that pattern at the end of the bar | the same |
 | hold a voice button, touch a key | load sound preset 1 to 16 into the button's voice (below); while the sequencer is stopped, the voice plays once | the same: the button's voice |
-| hold a voice button, hold **SELECT** 1 s | clear the voice's steps (the display counts down) | the same: the button's voice |
+| hold a voice button, hold **SELECT** 1 s | clear the voice's steps and their automation (the display counts down) | the same: the button's voice |
 
 A voice button counts as a tap when it is let go without having been used with a key or
 **SELECT**, so holding the selected voice to play it does not open its edit page. To edit
@@ -72,6 +74,31 @@ pitch envelope amount. MODE: FM or MIX of the two oscillators. M1, M2: the cymba
 hat's two modulating oscillators. REPT: repeats (snare roll, cymbal). OPEN: the open hat's
 decay. CLICK TYPE, TUNE, LEVEL: the transient sample, its pitch, its level. VELO: whether
 the step level sets the voice's level.
+
+### Step automation
+
+![drumstack's edit page with step 5 of the snare held: PITCH automated to 48](../../../docs/assets/shots/drumstack-automation.png)
+
+A step can play its voice with other settings than the voice's own. On the edit page, hold
+the step's key and turn a knob: the value goes to that step, and the voice keeps its own.
+While a key is held (0.3 s, or as soon as a knob writes), the display shows ST and the
+step's number in place of the voice and the step's values, the automated ones inverted. An automated step has an x in its box, on both pages.
+
+- The step's values start with its hit and last until the voice's **next hit**, not the next
+  of the 16 steps: a long decay on one step rings on over the empty steps after it.
+- One step can hold any number of settings. Hold it again on another page to add more; a
+  button tapped while the key is held changes the category.
+- Several keys held together take the same value. Once a key has been held for 0.3 s, a
+  neighbour brushed for less than that takes none.
+- LFOs and the velocity target move the step's value, as they move the voice's.
+- An automated step that is switched off keeps its automation and its x, and plays neither.
+- The LFO's VOICE and DEST and the velocity target's DEST cannot be automated: they show a
+  dash while a key is held.
+- Automation belongs to the pattern. Loading a sound preset leaves it in place.
+- All patterns together hold 1024 automated values. When none is left, the display shows
+  FULL in place of the page name and the value is not stored.
+
+The LXR automates two settings per step; drumstack's lists are its own.
 
 ### Decimation
 
@@ -246,7 +273,7 @@ levels. On the synth they also lose highs on the way out: holding each sample fo
 costs 3 dB at 10 kHz and 6 dB at 14 kHz, and the analog filter (cutoff knob) comes after
 that. With the cutoff knob below fully open, the hats lose most of their level.
 
-The firmware is 94 KB of the 96 KiB flash with the presets, 89 KB without.
+The firmware is 95 KiB of the 96 KiB flash with the presets: about 1 KB is free.
 
 ### jt_osc for saw, square and triangle: tried and rejected
 
@@ -306,7 +333,8 @@ through the synth's analog filter and output is not tested.
 A step has one of five levels, drawn as a box filled 1, 3, 5, 7 or 9 pixels high. They are
 velocities 40, 57, 80, 100 and 127, about 3, 3, 2 and 2 dB apart; 2, 4 and 5 are the
 velocities of the earlier soft, normal and accent, so the factory patterns sound as before
-(`o` is level 2, `x` 4, `X` 5). A new step takes the level set last, 4 at start-up. On
+(`o` is level 2, `x` 4, `X` 5). A new step takes the level the last
+adjusted step was left at, 4 at start-up; a step turned off does not count. On
 the hat, 1 to 4 are closed and 5 is the open hat at velocity 100. With VELO on, the voice's
 level follows the velocity before its distortion, as on the LXR, so DIST narrows the
 steps: drum 1 at the start sound (DIST 63) peaks at −7.1, −4.6, −2.5, −1.2 and 0 dB, at
@@ -322,8 +350,8 @@ model soft-clips again. With every setting at its maximum the output clips.
 ## CPU load
 
 The six voices are computed in every block, sounding or not. The simulator's estimate of
-the worst audio block: 55 to 56 % of the 2 ms, with the init kit and with every setting at
-its maximum (the other examples are at 23 to 30 %). The `jt_osc` version needed up to 72 %.
+the worst audio block: 57 % of the 2 ms with the factory patterns, 63 % when all six voices
+change nearly every setting on the same step (the other examples are at 23 to 30 %). The `jt_osc` version needed up to 72 %.
 
 ## Files
 

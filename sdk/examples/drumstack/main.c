@@ -12,16 +12,22 @@
  *   tap SELECT               play / stop                   back to the main page
  *   turn SELECT              tempo                         page, within the category
  *   knobs                    analog filter: cutoff, reso   the page's two settings, 0..127
- *   touch a key              add a step, or remove it      the same, for the edited voice
- *   hold a key + turn SELECT the step's level, 1..5 (5: accent; hat: 1..4 closed, 5 open)
+ *   tap a key                add a step, or remove it, on  the same, for the edited voice
+ *                            release; held for 0.3 s it
+ *                            changes nothing
+ *   hold a key + knob        (the analog filter)           automate: the page's setting takes
+ *                                                          the knob's value on that step only
+ *   hold a key + turn SELECT the step's level, 1..5 (5: accent; hat: 1..4 closed, 5 open);
+ *                            below 1 the step is off, and up from there it is on again (both)
+ *   hold a key + tap SELECT  remove the step's automation (both)
  *   hold SELECT + voice      mute / unmute the button's voice (both pages)
  *   hold SELECT + turn       swing (both)
  *   hold SELECT + key        go to that pattern at the end of the bar (both)
  *   hold voice + key         load sound preset 1..16 into the button's voice; stopped, it
  *                            plays once. Held, the display shows the presets on the keys
  *                            (both)
- *   hold voice + hold SELECT clear the button's voice's steps after a second; the display
- *                            counts down (both)
+ *   hold voice + hold SELECT clear the button's voice's steps and their automation after a
+ *                            second; the display counts down (both)
  *
  * Lights. Main page: a voice's button flashes when it plays; the selected voice's is lit
  * and goes dark when it plays. Edit page: the open category's button is lit.
@@ -55,7 +61,50 @@ static const char *const FACTORY[][TRACKS] = {
     {"x...............", "..x.............", "....x...........", "......x.........", "........x.......", "............x.X."},
 };
 
+/* ---- step automation: settings that differ from the voice's on one step ----
+ * A list per step, in one pool: 6 voices x 16 steps x 16 patterns with room for every
+ * setting would take 80 KB. The main loop changes the lists with interrupts off. An
+ * automated step keeps its list while it is switched off. */
+#define AUTOS 1024
+static struct { uint16_t next; uint8_t p, val; } autos[AUTOS + 1];     /* 0: the end of a list */
+static uint16_t auto_of[PATTERNS][TRACKS][STEPS], auto_free;
+
+static bool auto_set(uint16_t *list, int p, int val) {      /* false: the pool is empty */
+    int i = *list;
+    while (i && autos[i].p != p) i = autos[i].next;
+    if (!i) {
+        if (!(i = auto_free)) return false;
+        auto_free = autos[i].next;
+        autos[i].next = *list;
+        autos[i].p = (uint8_t)p;
+        *list = (uint16_t)i;
+    }
+    autos[i].val = (uint8_t)val;
+    return true;
+}
+
+static void auto_clear(uint16_t *list) {
+    while (*list) {
+        int i = *list;
+        *list = autos[i].next;
+        autos[i].next = auto_free;
+        auto_free = (uint16_t)i;
+    }
+}
+
+/* The voice's settings as this list changes them; returns which of a and b it changes */
+static int auto_values(int voice, int list, uint8_t *val, int a, int b) {
+    int which = 0;
+    for (int p = 0; p < LXR_PARAMS; p++) val[p] = lxr_values(voice)[p];
+    for (int i = list; i; i = autos[i].next) {
+        val[autos[i].p] = autos[i].val;
+        which |= (autos[i].p == a) | (autos[i].p == b) << 1;
+    }
+    return which;
+}
+
 static void factory(void) {
+    for (int i = AUTOS; i > 0; i--) { autos[i].next = auto_free; auto_free = (uint16_t)i; }
     for (unsigned p = 0; p < sizeof FACTORY / sizeof FACTORY[0]; p++)
         for (int t = 0; t < TRACKS; t++)
             for (int s = 0; s < STEPS; s++) {
@@ -74,7 +123,11 @@ static volatile float step_samples = 3809.0f, swing;
 static volatile uint8_t audition[TRACKS];   /* from the main loop: 0, or a level 1..5 to play */
 static struct { float left; int step; } seq = {.step = -1};
 
-static void play(int voice, int level) {
+/* list: the step's automation (0: none). The voice's next hit ends it. */
+static void play(int voice, int level, int list) {
+    uint8_t val[LXR_PARAMS];
+    auto_values(voice, list, val, -1, -1);
+    lxr_use(voice, val);
     /* Levels 2, 4 and 5 are the velocities of the earlier soft, normal and accent; 1 and 3
      * sit between, about 3, 3, 2 and 2 dB apart. The open hat plays at level 4's velocity. */
     static const uint8_t VELOCITY[LEVELS + 1] = {0, 40, 57, 80, 100, 127};
@@ -90,7 +143,7 @@ static void next_step(void) {
     seq.left += step_samples * (seq.step & 1 ? 1.0f - swing : 1.0f + swing);
     for (int t = 0; t < TRACKS; t++) {
         uint8_t v = pat[pattern][t][seq.step];
-        if (v && !(mute >> t & 1)) play(t, v);
+        if (v && !(mute >> t & 1)) play(t, v, auto_of[pattern][t][seq.step]);
     }
 }
 
@@ -104,7 +157,7 @@ static void render(int16_t *out, int n) {
         while (seq.left <= 0.0f) next_step();
     }
     for (int t = 0; t < TRACKS; t++)
-        if (audition[t]) { play(t, audition[t]); audition[t] = 0; }
+        if (audition[t]) { play(t, audition[t], 0); audition[t] = 0; }
     for (int i = 0; i < n; i++) mix[i] = 0.0f;
     lxr_render(mix, n);
     uint16_t cut, reso;
@@ -125,12 +178,14 @@ static int edit_index(int track) {
 static const lxr_page_t *edit_page(int track) { return lxr_page(track, cat, edit_index(track)); }
 
 static void clear_track(int track) {
-    for (int s = 0; s < STEPS; s++) pat[pattern][track][s] = 0;
+    jt_irq_off();
+    for (int s = 0; s < STEPS; s++) { pat[pattern][track][s] = 0; auto_clear(&auto_of[pattern][track][s]); }
+    jt_irq_on();
 }
 
 /* The knobs: after a change of job (filter, or an edit page) each waits until it has moved
  * about 90 of 4095 from where it stood, so values do not jump. */
-static struct { int anchor, raw; bool owns; } knob[2] = {{0, 0, true}, {0, 0, true}};
+static struct { int anchor, raw, written; bool owns; } knob[2] = {{0, 0, -1, true}, {0, 0, -1, true}};
 
 static int knob_value(int i, int max) {
     float v = knob[i].raw >= 4000 ? 1.0f : (float)knob[i].raw * (1.0f / 4000.0f);
@@ -141,6 +196,11 @@ static int knob_value(int i, int max) {
 static void block(int x, int y, int w, int h) {
     for (int j = y; j < y + h; j++)
         for (int i = x; i < x + w; i++) jt_oled_pixel(i, j, true);
+}
+/* The mark of automation: a 3 x 3 x, dark on a filled step, lit on an empty one */
+static void auto_mark(int x, int y) {
+    for (int j = 0; j < 3; j++)
+        for (int i = j & 1; i < 3; i += 2) jt_oled_pixel(x + i, y + j, !jt_oled_get(x + i, y + j));
 }
 static void frame(int x, int y, int w, int h) {
     for (int i = x; i < x + w; i++) { jt_oled_pixel(i, y, true); jt_oled_pixel(i, y + h - 1, true); }
@@ -166,8 +226,9 @@ static const char *const NAMES[TRACKS] = {"DRUM 1", "DRUM 2", "DRUM 3", "SNARE",
 static const char *const SHORT[TRACKS] = {"DRUM1", "DRUM2", "DRUM3", "SNARE", "CYMBL", "HIHAT"};
 static int8_t preset_of[TRACKS] = {-1, -1, -1, -1, -1, -1};   /* the last loaded; -1: start sound */
 
-/* The bottom of both pages: a box per step of one voice, filled up to its level, a line
- * over the key being touched, and the step playing marked above. */
+/* The bottom of both pages: a box per step of one voice, filled up to its level, an x in
+ * it if the step is automated, a line over the key being touched, and the step playing
+ * marked above. */
 static void draw_steps(int track, uint16_t touching, int play_y, int play_h) {
     if (playing && seq.step >= 0) block(seq.step * 8 + 1, play_y, 6, play_h);
     for (int s = 0; s < STEPS; s++) {
@@ -175,6 +236,7 @@ static void draw_steps(int track, uint16_t touching, int play_y, int play_h) {
         int x = s * 8;
         frame(x, 21, 7, 11);
         if (v) block(x + 1, 32 - 2 * v, 5, 2 * v - 1);     /* 1, 3, 5, 7, 9 pixels */
+        if (auto_of[pattern][track][s]) auto_mark(x + 2, 28);
         if (touching >> (15 - s) & 1) block(x, 20, 7, 1);
     }
 }
@@ -193,12 +255,18 @@ static void draw(int sel, uint16_t touching) {
 /* Edit page, laid out as the controls lie around the display: SELECT, which turns the
  * category's pages (a dot each), on the left; the cutoff knob (setting a) in the middle; the resonance knob
  * (setting b) on the right. Under each setting a bar up to its value; while a knob waits
- * to be moved, a tick through the bar shows where it points. */
-static void draw_edit(int track, uint16_t touching) {
+ * to be moved, a tick through the bar shows where it points. While a step is held (step >= 0)
+ * its number stands in for the voice and the values are the step's, the automated ones
+ * inverted; a setting that cannot be automated shows a dash. */
+static void draw_edit(int track, uint16_t touching, int step, bool full) {
     int page = edit_index(track), pages = lxr_page_count(track, cat);
     const lxr_page_t *pg = edit_page(track);
-    jt_oled_text(0, 0, SHORT[track]);
-    jt_oled_text(0, 8, pg->name);
+    uint8_t val[LXR_PARAMS];
+    int automated = auto_values(track, step >= 0 ? auto_of[pattern][track][step] : 0, val, pg->a, pg->b);
+    char name[8];
+    if (step >= 0) *number(copy(name, "ST "), step + 1) = 0;
+    jt_oled_text(0, 0, step >= 0 ? name : SHORT[track]);
+    jt_oled_text(0, 8, full ? "FULL" : pg->name);
     for (int i = 0; i < pages; i++) block(i * 3, i == page ? 16 : 17, 2, i == page ? 3 : 1);
     for (int y = 0; y < 16; y += 2) {
         jt_oled_pixel(41, y, true);
@@ -207,11 +275,15 @@ static void draw_edit(int track, uint16_t touching) {
     for (int i = 0; i < 2; i++) {
         int prm = i ? pg->b : pg->a, x = 44 + 44 * i;
         if (prm < 0) continue;
-        int v = lxr_get(track, prm), mx = lxr_param_max(track, prm);
+        int v = val[prm], mx = lxr_param_max(track, prm);
         char buf[8];
-        const char *shown = lxr_value_text(track, prm, buf);
+        const char *shown = lxr_value_text(track, val, prm, buf);
         jt_oled_text(x, 0, LXR_PARAM_NAME[prm]);
+        if (step >= 0 && !lxr_can_automate(prm)) { jt_oled_text(x + 32, 8, "-"); continue; }
         jt_oled_text(x + 40 - 8 * length(shown), 8, shown);
+        if (automated >> i & 1)                 /* inverted, with a pixel around the text */
+            for (int y = 7; y < 16; y++)
+                for (int k = x + 39 - 8 * length(shown); k < x + 40; k++) jt_oled_pixel(k, y, !jt_oled_get(k, y));
         block(x, 17, 40, 1);
         block(x, 16, 1 + v * 39 / (mx ? mx : 1), 2);
         if (!knob[i].owns) {
@@ -320,14 +392,17 @@ static void boot_screen(void) {
 }
 
 /* SELECT: up; held first, as shift (a tap if nothing follows); pressed while a voice was
- * held (clear); or used up until it is let go */
-enum { SEL_UP, SEL_SHIFT, SEL_ON_VOICE, SEL_USED };
+ * held (clear) or while a step was (a tap removes its automation); or used up until it is
+ * let go */
+enum { SEL_UP, SEL_SHIFT, SEL_ON_VOICE, SEL_ON_STEP, SEL_USED };
+#define HOLD_MS 300                         /* a step's key held this long is no tap */
 
 int main(void) {
     int sel = LXR_DRUM1, edit = -1, bpm = 126, quiet = 0, last_job = -1;
     float filter[2] = {1.0f, 0.0f};
-    uint16_t last_bits = 0, stable = 0, touched = 0, made = 0, edited = 0;
-    uint8_t held = 0, leds = 0xFF, fresh = 4;
+    uint16_t last_bits = 0, stable = 0, touched = 0, edited = 0, long_held = 0;
+    uint32_t down_since = 0, full_until = 0;
+    uint8_t held = 0, leds = 0xFF, fresh = 4, level_set = 0;
     uint8_t voice_used = 0;                 /* voice buttons held in a combination: no tap on release */
     uint8_t was_sel = 0;                    /* voice buttons that were the selected voice when pressed */
     uint32_t led_until[TRACKS] = {0}, info_until = 0, select_since = 0;
@@ -371,6 +446,10 @@ int main(void) {
         last_bits = bits;
         uint16_t down = (uint16_t)(stable & ~touched), up = (uint16_t)(touched & ~stable);
         touched = stable;
+        if (down) down_since = t;
+        if (t - down_since >= HOLD_MS) long_held |= stable;
+        /* the steps a held key edits: once one is held for long, a brushed neighbour is not */
+        uint16_t on_steps = long_held & stable ? long_held & stable : stable;
 
         /* SELECT pressed: after a voice button, it acts on that voice; first, it is a shift */
         if (pressed & 64) {
@@ -384,7 +463,8 @@ int main(void) {
                 select_since = t;
                 shift_acted = false;
             } else {
-                select_mode = SEL_USED;
+                select_mode = SEL_ON_STEP;
+                edited |= stable;
             }
         }
         if (released & 64) {                                /* a tap: leave edit, or play / stop */
@@ -394,6 +474,13 @@ int main(void) {
                     playing = !playing;
                     if (playing) { seq.step = -1; seq.left = 0.0f; }
                 }
+            }
+            if (select_mode == SEL_ON_STEP) {               /* a tap on held steps */
+                jt_irq_off();
+                for (int s = 0; s < STEPS; s++)
+                    if (on_steps & JT_KEYBOARD_BIT(s)) auto_clear(&auto_of[pattern][edit >= 0 ? edit : sel][s]);
+                jt_irq_on();
+                last_job = -2;                              /* the knobs wait to be moved again */
             }
             select_mode = SEL_UP;
         }
@@ -442,16 +529,15 @@ int main(void) {
         int steps = (jt_encoder() - enc_last) / 8;
         if (steps) {
             enc_last += steps * 8;
-            if (stable && !shift && voice < 0) {             /* held steps: their level */
+            if (stable && !shift && voice < 0) {             /* held steps: their level, 0: off */
                 for (int s = 0; s < STEPS; s++) {
-                    uint8_t v = pat[pattern][track][s];
-                    if (!(stable >> (15 - s) & 1) || !v) continue;
-                    int lv = v + steps;
-                    v = (uint8_t)(lv < 1 ? 1 : lv > LEVELS ? LEVELS : lv);
-                    pat[pattern][track][s] = v;
-                    fresh = v;
+                    if (!(on_steps & JT_KEYBOARD_BIT(s))) continue;
+                    int lv = pat[pattern][track][s];
+                    lv = lv ? lv + steps : steps > 0;        /* on again: at level 1, however fast */
+                    pat[pattern][track][s] = level_set = (uint8_t)(lv < 0 ? 0 : lv > LEVELS ? LEVELS : lv);
                 }
                 edited |= stable;
+                if (select_mode == SEL_ON_STEP) select_mode = SEL_USED;
             } else if (shift) {
                 float w = swing + 0.025f * (float)steps;
                 swing = w < 0.0f ? 0.0f : w > 0.4f ? 0.4f : w;
@@ -493,20 +579,20 @@ int main(void) {
             }
             edited |= stable;
         } else {
-            for (int s = 0; s < STEPS; s++) {
-                uint16_t b = JT_KEYBOARD_BIT(s);
-                if ((down & b) && !pat[pattern][track][s]) { pat[pattern][track][s] = fresh; made |= b; }
-                if ((up & b) && !(made & b) && !(edited & b) && pat[pattern][track][s]) pat[pattern][track][s] = 0;
-            }
+            for (int s = 0; s < STEPS; s++)                 /* a tap, on release */
+                if (up & ~edited & ~long_held & JT_KEYBOARD_BIT(s))
+                    pat[pattern][track][s] = pat[pattern][track][s] ? 0 : fresh;
         }
-        made &= stable;
-        edited &= stable;
+        /* new steps take the level a step was left at; one turned off does not count */
+        if (!stable && level_set) { fresh = level_set; level_set = 0; }
 
-        /* knobs: the analog filter, or the edit page's two settings */
-        int job = edit >= 0 ? edit * 64 + cat * 8 + edit_index(edit) : -1;
+        /* knobs: the analog filter, or the edit page's two settings: the voice's, or with
+         * keys held those steps' */
+        if (shift || voice >= 0) on_steps = 0;
+        int job = edit >= 0 ? edit * 64 + cat * 8 + edit_index(edit) + (on_steps ? 1024 : 0) : -1;
         for (int i = 0; i < 2; i++) {
             knob[i].raw = jt_pot(i ? JT_ADC_RESONANCE : JT_ADC_CUTOFF);
-            if (job != last_job) { knob[i].anchor = knob[i].raw; knob[i].owns = false; }
+            if (job != last_job) { knob[i].anchor = knob[i].raw; knob[i].owns = false; knob[i].written = -1; }
             int d = knob[i].raw - knob[i].anchor;
             if (!knob[i].owns && (d > 90 || d < -90)) knob[i].owns = true;
             if (!knob[i].owns) continue;
@@ -515,7 +601,16 @@ int main(void) {
                 int prm = i ? pg->b : pg->a;
                 if (prm >= 0) {
                     int val = knob_value(i, lxr_param_max(edit, prm));
-                    if (val != lxr_get(edit, prm)) {
+                    if (on_steps) {
+                        edited |= stable;                   /* no tap, whatever the setting */
+                        if (val == knob[i].written || !lxr_can_automate(prm)) continue;
+                        knob[i].written = val;
+                        jt_irq_off();
+                        for (int s = 0; s < STEPS; s++)
+                            if ((on_steps & JT_KEYBOARD_BIT(s)) && !auto_set(&auto_of[pattern][edit][s], prm, val))
+                                full_until = t + 900;
+                        jt_irq_on();
+                    } else if (val != lxr_get(edit, prm)) {
                         int other = i ? pg->a : pg->b, was = other >= 0 ? lxr_get(edit, other) : 0;
                         jt_irq_off();                   /* the LFOs set values in render() */
                         lxr_set(edit, prm, val);
@@ -533,6 +628,9 @@ int main(void) {
             }
         }
         last_job = job;
+        int shown_step = on_steps & (long_held | edited) ? jt_keyboard_lowest(on_steps) : -1;
+        edited &= stable;
+        long_held &= stable;
         lxr_master((uint16_t)(filter[0] * 1000.0f), (uint16_t)(filter[1] * 1000.0f));   /* render() sends it */
 
         /* lights. Main page: a voice's button flashes when it plays; the selected voice's is
@@ -554,7 +652,7 @@ int main(void) {
         else if (t < preset_until) draw_preset(preset_shown);
         else if (voice >= 0 && !escape && !(now & 64) && t - held_since > 300) draw_preset(voice);
         else if (t < info_until) draw_info(bpm);
-        else if (edit >= 0) draw_edit(edit, stable);
+        else if (edit >= 0) draw_edit(edit, stable, shown_step, t < full_until);
         else draw(sel, stable);
         jt_oled_flush();
     }
