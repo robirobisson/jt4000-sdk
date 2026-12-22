@@ -1,0 +1,25 @@
+{
+  "routes": [
+    {
+      "src": "/(.*)",
+      "headers": {
+        "Content-Security-Policy": "frame-ancestors 'self' https://x.com https://*.x.com https://twitter.com https://*.twitter.com"
+      },
+      "continue": true
+    },
+    {
+      "src": "^/$",
+      "has": [
+        {
+          "type": "query",
+          "key": "fw",
+          "value": "(?<fw>acid|bioswarm|choir|demo|drone|gatehouse|groove|hello|override|panel|rungler|simon|soundbox|speak|spore|strum|tone|trance|wavetable|zapbox)"
+        }
+      ],
+      "dest": "/play/$fw/index.html"
+    },
+    {
+      "handle": "filesystem"
+    }
+  ]
+}
