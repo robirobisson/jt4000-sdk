@@ -299,6 +299,11 @@ void jt_midi_send(uint8_t status, uint8_t d1, uint8_t d2) {
     put((uint32_t)(status >> 4) | (uint32_t)status << 8 | (uint32_t)d1 << 16 | (uint32_t)d2 << 24);
 }
 
+void jt_midi_send_event(const uint8_t ev[4]) {
+    if (configured)
+        put((uint32_t)(ev[0] & 0x0F) | (uint32_t)ev[1] << 8 | (uint32_t)ev[2] << 16 | (uint32_t)ev[3] << 24);
+}
+
 void jt_midi_send_sysex(const uint8_t *m, int n) {
     uint32_t mask = lock();
     for (int i = 0; i < n; i += 3) {

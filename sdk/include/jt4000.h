@@ -157,4 +157,8 @@ bool jt_midi_get(uint8_t ev[4]);
 void jt_midi_socket_init(void);
 void jt_midi_send(uint8_t status, uint8_t d1, uint8_t d2);     /* channel messages, e.g. 0x90, note, velocity */
 void jt_midi_send_sysex(const uint8_t *msg, int n);            /* complete message, F0 ... F7 */
+/* Pass on over USB, unchanged, an event jt_midi_get returned: MIDI thru from the socket.
+ * Every kind works, clock and SysEx pieces included; dropped while USB is not connected. May
+ * be called from render(). */
+void jt_midi_send_event(const uint8_t ev[4]);
 #endif

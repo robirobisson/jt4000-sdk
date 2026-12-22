@@ -59,6 +59,8 @@ static volatile uint16_t in_keyboard, in_pot[2] = {4095, 0};
 static volatile int32_t in_encoder;
 static uint8_t midi_q[64][4];
 static volatile unsigned midi_r, midi_w;
+static uint8_t midi_thru[64][4];                    /* the last events passed on with jt_midi_send_event */
+static volatile unsigned midi_sent;
 
 uint32_t jt_clock_hz = 170000000;
 
@@ -171,6 +173,7 @@ bool jt_midi_get(uint8_t ev[4]) {
 }
 void jt_midi_send(uint8_t status, uint8_t d1, uint8_t d2) { (void)status; (void)d1; (void)d2; }
 void jt_midi_send_sysex(const uint8_t *msg, int n) { (void)msg; (void)n; }
+void jt_midi_send_event(const uint8_t ev[4]) { memcpy(midi_thru[midi_sent++ % 64], ev, 4); }
 
 /* ---- what the window calls ---- */
 #ifdef __wasm__
@@ -202,13 +205,23 @@ void jt_host_input(int buttons, int keys, int keyboard, int cutoff, int resonanc
     in_encoder = encoder;
 }
 
+/* status + 0x100: as if from the JT-4000M's MIDI socket */
 void jt_host_midi(int status, int d1, int d2) {
     uint8_t *ev = midi_q[midi_w % 64];
-    ev[0] = (uint8_t)(status >> 4);         /* the USB-MIDI event kind is the status' high half */
+    int s = status & 0xFF;
+    ev[0] = (uint8_t)(status >> 4);         /* the USB-MIDI event kind is the status' high half, */
+    if (s > 0xF0 && s < 0xF8)               /* but for these the number of bytes; 5: one */
+        ev[0] = (uint8_t)((ev[0] & 0xF0) | (s == 0xF2 ? 3 : s == 0xF1 || s == 0xF3 ? 2 : 5));
     ev[1] = (uint8_t)status;
     ev[2] = (uint8_t)d1;
     ev[3] = (uint8_t)d2;
     midi_w++;
+}
+
+/* Event n (counted from 0) that the firmware passed on; returns how many there were */
+unsigned jt_host_midi_thru(unsigned n, uint8_t ev[4]) {
+    memcpy(ev, midi_thru[n % 64], 4);
+    return midi_sent;
 }
 
 /* The EEPROM's 32 KiB in (load) or out: each power-on loads a fresh copy of this library,

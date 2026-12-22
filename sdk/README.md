@@ -62,6 +62,7 @@ To return to stock firmware: `uv run ../tools/flash.py flash ../firmware/JT-4000
 | `jt_midi_get(ev)` | next received MIDI event (4 bytes), false when none. `ev[0] & 0x0F` is the kind; `ev[0] & 0xF0` is 0 for USB and `JT_MIDI_SOCKET` for the JT-4000M's MIDI socket |
 | `jt_midi_socket_init()` | the JT-4000M's MIDI socket (input, 31250 baud). `jt_init` calls it; it does nothing on a JT-4000 Micro. Works without `jt_usb_init` |
 | `jt_midi_send(status, d1, d2)`, `jt_midi_send_sysex(msg, n)` | send to the host |
+| `jt_midi_send_event(ev)` | pass an event from `jt_midi_get` on to the host, every kind: MIDI thru from the socket |
 | `jt_poll_escape()` | optional: call in the main loop to make OSC + SETTINGS, held while the firmware runs, restart into update mode |
 | `jt_enter_update_mode()` | set the bootloader's EEPROM flag and reset |
 | `jt_reset()` | system reset |
