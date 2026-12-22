@@ -121,7 +121,12 @@ static scene_t scenes[16] = {
 static scene_t goal;                        /* masks and notes are used from here directly */
 static float level[PARTIALS_N];             /* 0..1, gliding to goal.level */
 static float knob[PAGES][2];                /* 0..1, gliding to goal.knob */
-static float morph = 0.05f;                 /* how far to glide every 8 ms */
+static float morph = 0.05f;                 /* how far to glide every PACE_MS */
+
+/* morph and the pitch drift are fractions per this time. They were once applied per turn of the
+ * main loop, 24 ms on the synth with the first scene (54 ms with four notes of 16 partials);
+ * now they run at the 24 ms speed however long a turn is. */
+#define PACE_MS 24.0f
 
 /* ---- shared with the audio interrupt (single words: safe to write from the main loop) ---- */
 static volatile uint32_t audio_blocks;      /* 2 ms each */
@@ -201,7 +206,7 @@ static void render(int16_t *out, int n) {
     }
 }
 
-/* ---- control: every 8 ms, turn the scene into numbers for the interrupt ---- */
+/* ---- control: every turn of the main loop, the scene into numbers for the interrupt ---- */
 static const float LOG2[PARTIALS_N] = {0.0f, 1.0f, 1.585f, 2.0f, 2.3219f, 2.585f, 2.8074f, 3.0f,
                                        3.1699f, 3.3219f, 3.4594f, 3.585f, 3.7004f, 3.8074f, 3.9069f, 4.0f};
 static int8_t voice_key[VOICES] = {-1, -1, -1, -1};
@@ -220,7 +225,7 @@ static float step_ms = 220.0f;             /* free: the time of a step */
 
 /* Synced steps are 16th notes: at drone's own tempo, or, while MIDI clock arrives, every
  * `clock_16ths` 16th notes of the clock (6 ticks each at 24 a quarter note). The clock is
- * read in the main loop, so a step lands up to one loop (about 10 ms) after its tick. */
+ * read in the main loop, so a step lands up to one turn of it after its tick. */
 static bool synced;
 static int bpm = 120, clock_16ths = 1;
 static uint32_t clock_seen;                 /* time of the last tick, ms */
@@ -244,10 +249,11 @@ static void next_step(void) {
 static uint32_t now_ms;                     /* the main loop's time, for control() */
 
 static void control(uint32_t dt) {
-    /* glide */
-    for (int p = 0; p < PARTIALS_N; p++) level[p] += ((float)goal.level[p] * (1.0f / LEVEL_FULL) - level[p]) * morph;
+    /* glide: morph of the way in PACE_MS, whatever dt is (exact for 0, PACE_MS and morph = 1) */
+    float pace = (float)dt * (1.0f / PACE_MS), glide = morph * pace / (1.0f - morph + morph * pace);
+    for (int p = 0; p < PARTIALS_N; p++) level[p] += ((float)goal.level[p] * (1.0f / LEVEL_FULL) - level[p]) * glide;
     for (int g = 0; g < PAGES; g++)
-        for (int i = 0; i < 2; i++) knob[g][i] += ((float)goal.knob[g][i] * (1.0f / 255.0f) - knob[g][i]) * morph;
+        for (int i = 0; i < 2; i++) knob[g][i] += ((float)goal.knob[g][i] * (1.0f / 255.0f) - knob[g][i]) * glide;
 
     /* notes: keep the voices that still have their key, give free ones to new keys */
     for (int v = 0; v < VOICES; v++)
@@ -288,8 +294,8 @@ static void control(uint32_t dt) {
     float spread = knob[CHORD][0] * 0.006f, wander = knob[CHORD][1];
     for (int v = 0; v < VOICES; v++) {
         if (voice_key[v] < 0) continue;
-        if (jt_rand() > 0.96f) drift_goal[v] = jt_rand();
-        drift[v] += (drift_goal[v] - drift[v]) * 0.01f;
+        if (jt_rand() > 1.0f - 0.04f * pace) drift_goal[v] = jt_rand();
+        drift[v] += (drift_goal[v] - drift[v]) * 0.01f * pace;
         float hz = jt_note_hz((float)(ROOT + voice_key[v] + goal.transpose) + 0.35f * wander * drift[v]);
         for (int p = 0; p < PARTIALS_N; p++) {
             float f = hz * jt_exp2(LOG2[p] * stretch);
@@ -609,7 +615,7 @@ static int cc_value(int cc) {
 static uint8_t fb_said[128];                /* 0xFF: not known, send */
 static uint8_t fb_channel;                  /* 0..15, the channel of the last message received */
 static int8_t midi_partial = -1;            /* the partial CC_SELECT chose last, framed on the bars */
-#define FB_PER_LOOP 16                      /* the rest go in the next loop, 8 ms later */
+#define FB_PER_LOOP 16                      /* one USB packet; the rest go in the next turn */
 
 static void midi_cc(int cc, int v, int channel) {
     int v255 = v * 255 / 127;
@@ -650,23 +656,65 @@ static void midi_cc(int cc, int v, int channel) {
     }
 }
 
-/* bit n = the button of page n, bit 6 = SELECT pressed; debounced as in examples/speak */
+/* The SDK's I2C and display are busy waits, and the audio interrupt takes its share first. So
+ * the main loop reads and draws by the clock, not once a turn: buttons every SCAN_MS, touch
+ * keys every TOUCH_MS, a picture FRAME_GAP_MS after the last one was done, sent only if it
+ * changed. The turns between stay short, for the filter pulse, MIDI clock, the knobs and
+ * SELECT. The gap counts from the end because a picture takes up to 30 ms at an audio load of
+ * 77 % (four notes of 16 partials): a fixed 30 ms period left no turn without one. */
+#define SCAN_MS 28
+#define TOUCH_MS 16
+#define FRAME_GAP_MS 16
+
+/* The bus of the buttons and their lights, five times faster than the SDK's 300: about 90 kHz.
+ * Stock runs it at 400 kHz (docs/HARDWARE.md). The touch keys' bus stays at 300. */
+static void fast_bus(bool on) {
+#ifndef JT_HOST
+    extern uint32_t jt_i2c_spin;
+    jt_i2c_spin = on ? 60 : 300;
+#else
+    (void)on;
+#endif
+}
+
+static uint8_t leds = 0xFF, leds_want;      /* the button lights: sent, and to send */
+
+/* bit n = the button of page n, bit 6 = SELECT pressed. One reading decides, both ways, because
+ * readings are at least SCAN_MS apart, longer than a contact bounces. Not shorter: a reading
+ * restarts the button chip's scan, and under 20 ms a held button reads as let go
+ * (docs/HARDWARE.md). Not longer: the gap in the user's double clicks is 56 to 72 ms. The
+ * lights are on the same chip, so they are sent right after a reading and the wait starts
+ * after them. */
 static uint8_t buttons(void) {
-    static uint8_t state, count[7];
-    uint8_t k = jt_keys_raw(0), raw = 0;
-    if (jt_button_osc()) raw |= 1;
-    if (k & JT_KEY_LFO) raw |= 2;
-    if (k & JT_KEY_FILTER) raw |= 4;
-    if (k & JT_KEY_AMP) raw |= 8;
-    if (k & JT_KEY_ARP) raw |= 16;
-    if (jt_button_settings()) raw |= 32;
-    if (k & JT_KEY_SELECT) raw |= 64;
-    for (int i = 0; i < 7; i++) {
-        bool on = raw >> i & 1, was = state >> i & 1;
-        if (on == was) count[i] = 0;
-        else if (++count[i] >= (on ? 2 : 5)) { state ^= (uint8_t)(1u << i); count[i] = 0; }
-    }
+    static uint8_t state;
+    static uint32_t since;
+    if (audio_blocks * 2 - since < SCAN_MS) return state;
+    fast_bus(true);
+    uint8_t k = jt_keys_raw(0);
+    if (leds != leds_want) { leds = leds_want; jt_leds(leds); }
+    fast_bus(false);
+    since = audio_blocks * 2;
+    state = 0;
+    if (jt_button_osc()) state |= 1;
+    if (k & JT_KEY_LFO) state |= 2;
+    if (k & JT_KEY_FILTER) state |= 4;
+    if (k & JT_KEY_AMP) state |= 8;
+    if (k & JT_KEY_ARP) state |= 16;
+    if (jt_button_settings()) state |= 32;
+    if (k & JT_KEY_SELECT) state |= 64;
     return state;
+}
+
+/* Send the picture only if it changed: comparing takes an eighth of the time of sending. */
+static void show(void) {
+    static uint32_t shown;
+    uint32_t h = 1;
+    for (int y = 0; y < JT_OLED_H; y++)
+        for (int x = 0; x < JT_OLED_W; x++) h = h * 16777619u ^ jt_oled_get(x, y);
+    if (h == shown) return;
+    shown = h;
+    buttons();                              /* if due: not a picture late. The next turn sees it */
+    jt_oled_flush();
 }
 
 int main(void) {
@@ -674,7 +722,7 @@ int main(void) {
     int anchor[2], owns[2] = {0, 0};
     uint16_t last_bits = 0, stable = 0, touched = 0, turned = 0;
     uint8_t held = 0, ev[4], remembered[PARTIALS_N];
-    uint32_t t_last, key_since = 0, stored_at = 0;
+    uint32_t t_last, key_since = 0, stored_at = 0, touch_read = 0, drawn = 0;
     bool pulse_edit_was = false;
     uint32_t info_at = 0;                   /* when the step timing last changed, to show it */
     int32_t enc_last;
@@ -685,24 +733,24 @@ int main(void) {
     jt_tape_init(&tape, tape_buf, TAPE);
     load(&scenes[0]);
     morph = 1.0f;                           /* jump to the first scene, then glide from there */
-    control(8);
+    control((uint32_t)PACE_MS);
     morph = 0.05f;
     jt_audio_init(render);
     jt_usb_init();
 
-    for (int i = 0; i < 6; i++) { held = buttons(); jt_delay_ms(8); }
+    leds_want = (uint8_t)(1u << page);
+    for (int i = 0; i < 25; i++) { held = buttons(); jt_delay_ms(8); }   /* 200 ms, 6 readings */
     enc_last = jt_encoder();
     anchor[0] = jt_pot(JT_ADC_CUTOFF);
     anchor[1] = jt_pot(JT_ADC_RESONANCE);
     t_last = audio_blocks * 2;
-    jt_leds((uint8_t)(1u << page));
     for (int cc = 0; cc < 128; cc++) {      /* the start is not sent: only what changes later */
         int v = cc_value(cc);
         fb_said[cc] = (uint8_t)(v < 0 ? 0xFF : v);
     }
 
     for (;;) {
-        jt_delay_ms(8);
+        jt_delay_ms(4);
         uint32_t t = audio_blocks * 2, dt = t - t_last;
         t_last = t;
 
@@ -713,7 +761,7 @@ int main(void) {
             for (int i = 0; i < PAGES; i++)
                 if ((pressed & (1u << i)) && i != page) {
                     page = i;
-                    jt_leds((uint8_t)(1u << i));
+                    leds_want = (uint8_t)(1u << i);     /* buttons() sends it */
                     anchor[0] = jt_pot(JT_ADC_CUTOFF);
                     anchor[1] = jt_pot(JT_ADC_RESONANCE);
                     owns[0] = owns[1] = 0;
@@ -731,11 +779,14 @@ int main(void) {
             owns[0] = owns[1] = 0;
         }
 
-        /* keyboard: two agreeing readings to change, a few empty ones to let go */
-        uint16_t bits = jt_keyboard();
-        if (bits && bits == last_bits) { stable = bits; quiet = 0; }
-        else if (!bits && ++quiet >= 3) stable = 0;
-        last_bits = bits;
+        /* keyboard: two agreeing readings to change, three empty ones to let go */
+        if (t - touch_read >= TOUCH_MS) {
+            touch_read = t;
+            uint16_t bits = jt_keyboard();
+            if (bits) { quiet = 0; if (bits == last_bits) stable = bits; }
+            else if (++quiet >= 3) stable = 0;
+            last_bits = bits;
+        }
         uint16_t down = (uint16_t)(stable & ~touched), up = (uint16_t)(touched & ~stable);
         touched = stable;
         if (down) { key_since = t; stored_at = 0; }
@@ -890,6 +941,7 @@ int main(void) {
             n++;
         }
 
+        if (t - drawn < FRAME_GAP_MS) continue;
         jt_oled_clear();
         uint16_t chosen = midi_partial >= 0 ? JT_KEYBOARD_BIT(midi_partial) : 0;   /* by CC_SELECT */
         switch (page) {
@@ -911,6 +963,7 @@ int main(void) {
         default:       draw_space(current, stored_at);
         }
         if (muted) { block(120, 0, 2, 6); block(124, 0, 2, 6); }
-        jt_oled_flush();
+        show();
+        drawn = audio_blocks * 2;
     }
 }

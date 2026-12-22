@@ -29,8 +29,8 @@ steps between **free** and **synced** instead:
 
 Drone starts free. In synced mode a MIDI clock takes over as soon as its ticks arrive, and
 drone's own tempo returns 0.5 s after the last tick. A start message makes the next tick
-step 1. Clock ticks are read in the main loop, so a step lands up to about 10 ms after its
-tick (inference from the 8 ms loop, not measured on the synth). Free mode ignores the clock.
+step 1. Clock ticks are read in the main loop, so a step lands up to one turn of it after its
+tick (turn times: "Reading the controls"). Free mode ignores the clock.
 The mode, tempo and step lengths belong to the firmware, not to a scene. After a turn, a
 mode change, or the clock coming or going, the FILTER page shows the timing for 1.5 s:
 `FREE  220 ms`, `SYNC 120 BPM` or `CLOCK  1/16`. While FILTER is held, the same line sits
@@ -101,6 +101,27 @@ at once with the chosen partial's level, on CC 89's own channel, also when that 
 not changed, and frames that partial's bar on PARTIALS and MOTION until the next CC 89.
 Full level (128) goes out as 127. Drone sends nothing at power-on; the first values go out
 when they change.
+
+## Reading the controls
+
+The main loop reads and draws by the clock, whatever the audio load:
+
+| What | Every | Why |
+|---|---|---|
+| Buttons | 28 ms, one reading decides | The button chip needs 20 ms between readings; a double click has gaps of 56 to 72 ms |
+| Touch keys | 16 ms; held = two equal readings, released = three empty ones | A brush over a neighbouring key is ignored |
+| Display | 16 ms after the last picture was done, sent only if it changed | Leaves turns without a picture in between |
+| Knobs, SELECT turn, MIDI, filter pulse | Each turn | |
+
+Measured on a JT-4000M (2026-12-22), with the loop before it had these intervals for
+comparison:
+
+| Sound | Audio load | Turn, average | Turn, longest | Button readings | Turn before |
+|---|---|---|---|---|---|
+| First scene | 38 % | 6 to 8 ms | 15 ms | 28 to 38 ms apart | 24 ms |
+| Four notes of 16 partials, 16 lit steps | 77 % | 11 to 22 ms | 34 ms | 32 to 50 ms apart | 54 ms |
+
+The simulator's figure for the second sound is 44 %.
 
 ## How the sound is made
 
