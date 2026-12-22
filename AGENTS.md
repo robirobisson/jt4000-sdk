@@ -44,7 +44,7 @@ synth unrecoverable. **The SDK has none; add none.**
 | Resource | Size | Consequence |
 |---|---|---|
 | RAM | 32 KiB total | A 16-bit delay line at 32 kHz costs 64 KiB per second. Run effects at 16 kHz, and check `bss` in the size line of every build; leave 4 KiB for the stack. |
-| Flash | 96 KiB | Enough for code. Tables and samples are what fill it. |
+| Flash | 96 KiB | Enough for code. Tables and samples are what fill it. `#pragma GCC optimize("Os")` at the top of a `main.c` of menus and drawing saved 2 KB of 98; gcc then calls `memset`, which the file must define. |
 | CPU | 170 MHz, FPU | About 5,000 cycles per sample: float DSP for four voices and effects fits. |
 | C library | none | `-nostdlib`. Maths comes from `jt_dsp.h` (`jt_exp2`, `jt_sin`, `jt_note_hz`). There is no `printf`, `malloc` or `sinf`. |
 | Display | 128 × 32, 1-bit | 16 × 4 characters of 8 × 8 font. |
@@ -69,6 +69,11 @@ Copy the input code from `examples/simon/main.c` (shortest) or `examples/groove/
 
 - **Buttons**: a press counts when two readings 8 ms apart agree. Act on the change, not
   the level. One raw reading gave double presses of SELECT.
+- **Button timing**: the chip behind LFO, FILTER, AMP, ARP and SELECT needs 20 ms between
+  readings; read faster, a held button reads as let go (`docs/HARDWARE.md`). OSC and SETTINGS
+  are plain pins. The user's double clicks have presses of 76 to 110 ms and gaps of 56 to
+  72 ms, so a release must be recognised within 56 ms. Reading all seven every 28 to 42 ms and
+  acting on each reading gave steady holds and separate clicks in a model of these timings.
 - **Start-up**: read the inputs a few times before the main loop acts on them. The first
   readings can show every button held.
 - **SELECT turn**: one click is 8 counts of `jt_encoder()`; keep the remainder.
@@ -81,6 +86,30 @@ Copy the input code from `examples/simon/main.c` (shortest) or `examples/groove/
   that erases work takes a held press with a countdown on the display.
 - Give each control one job per page and each gesture the same meaning on every page.
   List them in the comment at the top of `main.c` and in the example's README.
+
+## Main loop speed
+
+The I2C and display drivers are busy waits, and the audio interrupt takes its share first: at
+an audio load of 74 % everything in the main loop takes four times as long. Debouncing that
+counts readings gets slower with it. A drum machine whose loop had grown from the intended 10 ms
+to 47 to 86 ms needed five empty readings for a release, 200 to 300 ms, and read a quick double
+click as one long press.
+
+| Call | No audio load (computed) | At 74 % load (measured) |
+|---|---|---|
+| `jt_leds` | 10 ms | 39 ms |
+| `jt_keys_raw` | 4.4 ms | 17 ms |
+| `jt_oled_flush` | 3.9 ms | 15 ms |
+| `jt_keyboard` | 1.5 ms | 5.9 ms |
+
+- Debounce and time holds in milliseconds of audio (blocks counted in `render`), not in turns
+  of the loop.
+- Call `jt_leds` and `jt_oled_flush` only when the lights or the picture changed.
+- `jt_i2c_spin` = 60 around `jt_keys_raw` and `jt_leds` makes them five times faster. Set it
+  back to 300 for `jt_keyboard`. It is in no header (`extern uint32_t jt_i2c_spin;`) and not in
+  the host build (`#ifndef JT_HOST`).
+- Measure the loop on the synth once a firmware has its sound: the simulator does not model
+  this time. "Testing more than the first screen" says how.
 
 ## Display
 
@@ -121,12 +150,19 @@ Copy the input code from `examples/simon/main.c` (shortest) or `examples/groove/
   work from your own Python, faster than real time. A 60-line bot that read the lit
   key off the display and pressed it played `simon` for 13 rounds and found problems a
   screenshot did not show. Import `panel` and use `panel.build(app)` and `panel.boot(lib)`.
+- **Audio load**: the simulator's figure is an estimate. For a six-voice drum machine it gave
+  66 %; the synth measured 74 %.
 - **ARM build**: then run it for a few seconds in `tools/emu.py`. Required: no
   `CPU FAULT`, and the "audio interrupt: worst block" line well under 100 % (the
   examples are at 23 to 30 %).
 - **Hardware without the user**: firmware can report over USB. Send a SysEx starting
   `F0 7D` with `jt_midi_send_sysex` every half second and read it with `mido` after
-  `make flash`. The storage code was checked on the real EEPROM this way.
+  `make flash`. The storage code was checked on the real EEPROM this way. For timing, read the
+  core's cycle counter: set bit 24 of `0xE000EDFC` (DEMCR), then bit 0 of `0xE0001000`
+  (DWT_CTRL), and `0xE0001004` (DWT_CYCCNT) counts at 170 MHz.
+- **Hardware with the user's hands**: a held or double-clicked button cannot be simulated. A
+  small test firmware that says on the display what to press, and sends the raw readings as
+  SysEx, found in 45 seconds why holds were unsteady.
 - **Pictures**: `just shot <app>` with a `--script` that reaches a representative moment;
   keep the result as `docs/assets/shots/<app>.png`.
 

@@ -18,7 +18,7 @@ extern uint32_t jt_i2c_spin, jt_spi_spin;
 
 static void set_clock(uint32_t hz) {
     jt_clock_hz = hz;
-    jt_i2c_spin = hz > 20000000 ? 300 : 30;         /* about 30 kHz bit rate either way */
+    jt_i2c_spin = hz > 20000000 ? 300 : 30;         /* 300: about 18 kHz bit rate, from a timed transfer */
     jt_spi_spin = hz > 20000000 ? 6 : 0;            /* keep the OLED clock under 4 MHz */
 }
 

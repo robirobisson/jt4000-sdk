@@ -101,6 +101,7 @@ What follows from this:
 
 - **Correction (same day):** these three ADC assignments were first recorded rotated (PA2 keyboard, PA3 cutoff, PB0 resonance). The SDK's first ADC routine returned, on each call, the channel requested by the previous call, and the test programs happened to read in an order that cancelled the error. The continuous DMA scan in `sdk/src/adc.c` has no such lag, and the table above is from that.
 - Display byte 6 of the LED/key chip, which the stock start-up animation also writes, has no visible effect.
+- Read the LED/key chip's keys (LFO, FILTER, AMP, ARP, SELECT) at intervals of 20 ms or more. With a button held, readings that showed no button: every 4 or 8 ms, all but at most one; every 12 ms, 73 %; every 16 ms, 29 %; every 20 to 70 ms, none of 398 (verified 2026-12-22, 0.9 s per interval, the same at two bus speeds). A reading restarts the chip's scan (inference).
 - The LED/key chip accepts HT16K33 commands (`21` oscillator on, `81` display on, register `40` key data). Stock also sends `F2`, which is not an HT16K33 command; meaning unknown.
 
 ## Sound path (verified with `sdk/examples/tone`, 2026-11-21)
@@ -161,6 +162,7 @@ Read from the firmware's pin-setup code (`HAL_GPIO_Init` at `0x0800B2A8` and its
 | PA11, PA12 | USB D−, D+ | USB device |
 | PA13, PA14 | SWDIO, SWCLK | debug header X4 (not reconfigured by the firmware) |
 
+- Bus speeds. Stock 1.1.6 sets I2C1 to about 400 kHz (TIMINGR `0x10802D9B`, at `0x0800EC64`) and I2C2 to about 100 kHz (`0x30A0A7FB`, at `0x0800ECA8`), computed for a 170 MHz I2C clock. The SDK bit-bangs both at about 18 kHz with no audio running (`jt_i2c_spin` = 300). With `jt_i2c_spin` = 60, about 90 kHz, 440 write-and-read-back checks of the LED/key chip's display memory had no error (verified 2026-12-22 on a JT-4000 Micro). I2C2 has not been run faster.
 - The OLED is on SPI (write-only: no MISO pin is set up), not I2C.
 - The EEPROM shares I2C1 with the LED/key chip, which the application polls every 170 ms. An external programmer must stop the MCU first (debug probe halt), or its transfers will collide.
 
