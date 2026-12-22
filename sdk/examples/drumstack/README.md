@@ -16,7 +16,7 @@ settings.
 | turn **SELECT** | tempo | page, within the category |
 | knobs | the analog filter over the whole mix: cutoff, resonance | the page's two settings, 0..127 |
 | touch a key | add a step, or remove the one there | the same, for the voice being edited |
-| hold a key, turn **SELECT** | the step's level: soft, normal, accent (hat: soft, closed, open) | the same |
+| hold a key, turn **SELECT** | the step's level, 1 to 5 (hat: 1 to 4 closed, 5 open) | the same |
 | hold **SELECT**, press a voice button | mute / unmute the voice | the same: the button's voice |
 | hold **SELECT**, turn | swing | the same |
 | hold **SELECT**, touch a key | go to that pattern at the end of the bar | the same |
@@ -60,7 +60,7 @@ are kept when you leave, so the next voice opens on the same kind of page.
 | **FILTER** | FILT: CUT, RESO · FILT: TYPE, DRIVE | the same | the same |
 | **AMP** | AMP: ATTCK, DECAY · AMP: SLOPE · PITCH: AMNT, DECAY · PITCH: SLOPE | AMP · AMP: SLOPE, REPT · PITCH · PITCH | AMP · AMP: SLOPE, REPT (hat: SLOPE, OPEN) |
 | **ARP** | CLICK: TYPE, TUNE · CLICK: LEVEL | the same | the same |
-| **SETTINGS** | LEVEL: VOL, VELO · FX: DIST, DECIM | the same | the same |
+| **SETTINGS** | LEVEL: VOL, VELO · FX: DIST, DECIM · VMOD: AMNT, DEST | the same | the same |
 
 On the AMP pages the knobs keep their jobs: the cutoff knob sets the attack (AMP) or the
 amount (PITCH) on the first page and the slope on the second; the resonance knob sets the
@@ -87,6 +87,25 @@ sample and silences the voice; drumstack has no such value. `make_presets.py` co
 kits' values to the nearest rate on drumstack's scale: in the 16 kits only Loadin's snare
 decimates audibly (DECIM 12, about 9.9 kHz); the others were above 22 kHz and become OFF.
 DECIM is also an LFO target. The LXR's decimation of the whole mix is not ported.
+
+### Velocity target
+
+Each voice has one: **VMOD** (SETTINGS) holds **AMNT** (cutoff knob) and **DEST**
+(resonance knob), the setting the step's level moves. DEST lists the voice's own settings,
+as the LFO's DEST does, without the velocity amount. At each hit, before the voice starts,
+the setting is set to
+
+    stored + AMNT × (2 × velocity / 127 − 1)       (both as 0..1 of the setting's range)
+
+and stays there until the next hit, a turn of that setting's knob, or an LFO on the same
+setting, which writes over it at the next 2 ms block (the LXR's LFO also writes every
+block). This is the LXR's `modNode_updateValue`. Velocity 64 leaves the setting where it
+is; the amount cannot be negative, so a harder hit always raises it. With drumstack's step
+levels (velocities 40, 57, 80, 100, 127) the setting moves by −0.37, −0.10, +0.26, +0.57 and
++1.0 × AMNT. The open hat is velocity 100.
+
+The LXR's list also has other voices' settings. Drumstack keeps the target on the voice's
+own settings, as a preset is loaded into one voice. The velocity amount is an LFO target.
 
 ### LFOs
 
@@ -157,9 +176,10 @@ The kits were chosen from their settings, not by ear: none uses the LXR's sample
 oscillator, and each loses little without the LXR's master FX. 11 of the
 16 use the master FX on the LXR, so they sound drier here.
 
-A preset holds every setting drumstack has for its voice, and three it keeps without
-playing them yet: **VAMT** and **VDEST** (the velocity target: how far the step's level
-moves one setting of the voice), and **FXSND** (whether the voice goes to the LXR's FX bus). A kit's LFO or velocity target on another voice, or on a
+A preset holds every setting drumstack has for its voice, and one it keeps without playing
+it yet: **FXSND** (whether the voice goes to the LXR's FX bus). Of the 96 sounds, only the
+MillsBel and Steelbar cymbals set a velocity target (attack), both with amount 0. A kit's
+LFO or velocity target on another voice, or on a
 setting drumstack lacks (pan), is dropped, since a preset is loaded into one voice alone:
 17 LFO targets in these 16 kits (`make_presets.py` lists them). A click wave beyond the
 LXR's 14 becomes SNP, as the LXR does (`transient_setWaveform`).
@@ -281,10 +301,21 @@ Results for the firmware (simulated, 2026-12-21), against the LXR:
 These are measurements of the code on a computer. Whether the differences are audible
 through the synth's analog filter and output is not tested.
 
+## Step levels
+
+A step has one of five levels, drawn as a box filled 1, 3, 5, 7 or 9 pixels high. They are
+velocities 40, 57, 80, 100 and 127, about 3, 3, 2 and 2 dB apart; 2, 4 and 5 are the
+velocities of the earlier soft, normal and accent, so the factory patterns sound as before
+(`o` is level 2, `x` 4, `X` 5). A new step takes the level set last, 4 at start-up. On
+the hat, 1 to 4 are closed and 5 is the open hat at velocity 100. With VELO on, the voice's
+level follows the velocity before its distortion, as on the LXR, so DIST narrows the
+steps: drum 1 at the start sound (DIST 63) peaks at −7.1, −4.6, −2.5, −1.2 and 0 dB, at
+DIST 0 in proportion to the velocity (measured in the window, `tools/panel.py`).
+
 ## Level
 
 The mix is multiplied by 0.55 and soft-clipped. Factory patterns 1 to 4 peak at 0.81 to
-0.86 of full scale, pattern 5 (single voices) at 0.55, measured on the DAC output in the
+0.87 of full scale, pattern 5 (single voices) at 0.58, measured on the DAC output in the
 simulator. The window (`tools/panel.py`) plays about 1.4 times louder, because its filter
 model soft-clips again. With every setting at its maximum the output clips.
 

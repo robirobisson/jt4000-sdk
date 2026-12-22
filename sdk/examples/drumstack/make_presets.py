@@ -232,7 +232,7 @@ def main():
             row[fields[d].index("P_LVOICE")] = d
             row[fields[d].index("P_LDEST")] = lt or "LXR_NO_DEST"
             vt = target(para[idx[f"PAR_VEL_DEST_{d + 1}"]], "velocity", d)
-            row[fields[d].index("P_VDEST")] = f"{vt} + 1" if vt else 0
+            row[fields[d].index("P_VDEST")] = vt or "LXR_NO_DEST"
             row[fields[d].index("P_FXSEND")] = int(
                 para[idx[f"PAR_AUDIO_OUT{d + 1}"]] == FX_BUS
             )

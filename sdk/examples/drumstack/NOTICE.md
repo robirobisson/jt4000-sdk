@@ -16,8 +16,8 @@ The list of changes is in the comment at the top of `lxr.c`. In short: the voice
 32 kHz in float, the sine oscillator is the SDK's `jt_osc` instead of the LXR's sine
 table, only the saw, square and triangle tables the LXR reads (4 to 10 of 11) are kept,
 the transient samples are resampled from 44.14 kHz to
-32 kHz by `make_transients.py`, and the sample oscillator, pan and velocity
-modulation-target parameters are not played (the presets keep the velocity target).
+32 kHz by `make_transients.py`, and the sample oscillator and pan are not played. The
+velocity target is ported from `modulationNode.c`, limited to the voice's own settings.
 Per-voice decimation is ported from `mixer.c`. The LFOs are ported from `lfo.c` and `modulationNode.c`.
 
 The sound presets (`presets.h`) are not part of this folder: `make_presets.py` makes them

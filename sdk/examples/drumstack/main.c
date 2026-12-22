@@ -8,12 +8,12 @@
  *   tap a voice button       select it (its steps on the   open the category printed on
  *                            keys); tap it again: edit it  the button: OSC, FILTER, AMP,
  *                                                          ARP (click), SETTINGS (level,
- *                                                          FX), LFO
+ *                                                          FX, velocity target), LFO
  *   tap SELECT               play / stop                   back to the main page
  *   turn SELECT              tempo                         page, within the category
  *   knobs                    analog filter: cutoff, reso   the page's two settings, 0..127
  *   touch a key              add a step, or remove it      the same, for the edited voice
- *   hold a key + turn SELECT the step's level (soft, normal, accent; hat: soft, closed, open)
+ *   hold a key + turn SELECT the step's level, 1..5 (5: accent; hat: 1..4 closed, 5 open)
  *   hold SELECT + voice      mute / unmute the button's voice (both pages)
  *   hold SELECT + turn       swing (both)
  *   hold SELECT + key        go to that pattern at the end of the bar (both)
@@ -42,9 +42,10 @@
 #define SR ((float)JT_SAMPLE_RATE)
 #define GAIN 0.55f                          /* master level: see README, Level */
 
-static uint8_t pat[PATTERNS][TRACKS][STEPS];    /* 0 = no step, 1 soft, 2 normal, 3 accent / open hat */
+#define LEVELS 5                            /* step levels: velocities in play() */
+static uint8_t pat[PATTERNS][TRACKS][STEPS];    /* 0 = no step, levels 1..5 (5: accent / open hat) */
 
-/* ---- factory patterns: o soft, x normal, X accent (hat: open) ---- */
+/* ---- factory patterns: o soft (level 2), x normal (4), X accent (5; hat: open) ---- */
 static const char *const FACTORY[][TRACKS] = {
     {"x...x...x...x...", ".......o......x.", "..............o.", "....x.......x...", "x...............", "..x...x...x...X."},
     {"x...x...x...x...", "..o...o...o..o..", "................", "....x..o....x...", "................", "oxoXoxoXoxoXoxoX"},
@@ -59,7 +60,7 @@ static void factory(void) {
         for (int t = 0; t < TRACKS; t++)
             for (int s = 0; s < STEPS; s++) {
                 char c = FACTORY[p][t][s];
-                pat[p][t][s] = c == 'o' ? 1 : c == 'x' ? 2 : c == 'X' ? 3 : 0;
+                pat[p][t][s] = c == 'o' ? 2 : c == 'x' ? 4 : c == 'X' ? 5 : 0;
             }
 }
 
@@ -70,13 +71,16 @@ static volatile uint8_t mute;
 static volatile bool playing = true;
 static volatile int pattern, queued = -1;
 static volatile float step_samples = 3809.0f, swing;
-static volatile uint8_t audition[TRACKS];   /* from the main loop: 0, or a level 1..3 to play */
+static volatile uint8_t audition[TRACKS];   /* from the main loop: 0, or a level 1..5 to play */
 static struct { float left; int step; } seq = {.step = -1};
 
 static void play(int voice, int level) {
-    static const uint8_t VELOCITY[4] = {0, 57, 100, 127};
-    if (voice == LXR_HAT) lxr_trigger(voice, level == 1 ? VELOCITY[1] : VELOCITY[2], level == 3);
-    else lxr_trigger(voice, VELOCITY[level & 3], 0);
+    /* Levels 2, 4 and 5 are the velocities of the earlier soft, normal and accent; 1 and 3
+     * sit between, about 3, 3, 2 and 2 dB apart. The open hat plays at level 4's velocity. */
+    static const uint8_t VELOCITY[LEVELS + 1] = {0, 40, 57, 80, 100, 127};
+    if (level > LEVELS) level = LEVELS;
+    if (voice == LXR_HAT) lxr_trigger(voice, VELOCITY[level == LEVELS ? LEVELS - 1 : level], level == LEVELS);
+    else lxr_trigger(voice, VELOCITY[level], 0);
     fired |= (uint8_t)(1u << voice);
 }
 
@@ -170,7 +174,7 @@ static void draw_steps(int track, uint16_t touching, int play_y, int play_h) {
         uint8_t v = pat[pattern][track][s];
         int x = s * 8;
         frame(x, 21, 7, 11);
-        if (v) block(x + 1, 31 - 3 * (v & 3), 5, 3 * (v & 3));
+        if (v) block(x + 1, 32 - 2 * v, 5, 2 * v - 1);     /* 1, 3, 5, 7, 9 pixels */
         if (touching >> (15 - s) & 1) block(x, 20, 7, 1);
     }
 }
@@ -323,7 +327,7 @@ int main(void) {
     int sel = LXR_DRUM1, edit = -1, bpm = 126, quiet = 0, last_job = -1;
     float filter[2] = {1.0f, 0.0f};
     uint16_t last_bits = 0, stable = 0, touched = 0, made = 0, edited = 0;
-    uint8_t held = 0, leds = 0xFF, fresh = 2;
+    uint8_t held = 0, leds = 0xFF, fresh = 4;
     uint8_t voice_used = 0;                 /* voice buttons held in a combination: no tap on release */
     uint8_t was_sel = 0;                    /* voice buttons that were the selected voice when pressed */
     uint32_t led_until[TRACKS] = {0}, info_until = 0, select_since = 0;
@@ -443,7 +447,7 @@ int main(void) {
                     uint8_t v = pat[pattern][track][s];
                     if (!(stable >> (15 - s) & 1) || !v) continue;
                     int lv = v + steps;
-                    v = (uint8_t)(lv < 1 ? 1 : lv > 3 ? 3 : lv);
+                    v = (uint8_t)(lv < 1 ? 1 : lv > LEVELS ? LEVELS : lv);
                     pat[pattern][track][s] = v;
                     fresh = v;
                 }
@@ -481,7 +485,7 @@ int main(void) {
                     lxr_preset(voice, k);
                     jt_irq_on();
                     preset_of[voice] = (int8_t)k;
-                    if (!playing) audition[voice] = 2;          /* stopped: hear it once */
+                    if (!playing) audition[voice] = 4;          /* stopped: hear it once */
                 }
                 preset_shown = voice;
                 preset_until = t + 900;

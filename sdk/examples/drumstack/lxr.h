@@ -39,8 +39,9 @@ enum {
     P_MCUT, P_MRESO,                /* LFO targets of LXR_SUM only: the analog filter after the mix */
     /* DECIM: per-voice decimation, a sample and hold after the voice (0: off; 1..127:
      * 16 kHz down to 62.5 Hz).
-     * Kept from the presets with no effect yet: the velocity target's amount and setting
-     * (a setting of this voice + 1; 0: none), and the send to the LXR's FX bus (0, 1). */
+     * VAMT, VDEST: the velocity target: at each hit, velocity moves one setting of the voice
+     * around its stored value by up to VAMT (VDEST: its place in the list, 0: none).
+     * Kept from the presets with no effect yet: the send to the LXR's FX bus (0, 1). */
     P_DECIM, P_VAMT, P_VDEST, P_FXSEND,
     LXR_PARAMS
 };
