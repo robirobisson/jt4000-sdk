@@ -22,6 +22,7 @@ settings.
 | hold **SELECT**, press a voice button | mute / unmute the voice | the same: the button's voice |
 | hold **SELECT**, turn | swing | the same |
 | hold **SELECT**, touch a key | go to that pattern at the end of the bar | the same |
+| hold **SELECT** and the current pattern's key, tap another key | copy the pattern there, after a question (below) | the same |
 | hold a voice button, touch a key | load sound preset 1 to 16 into the button's voice (below); while the sequencer is stopped, the voice plays once | the same: the button's voice |
 | hold a voice button, hold **SELECT** 1 s | clear the voice's steps and their automation (the display counts down) | the same: the button's voice |
 
@@ -74,6 +75,20 @@ pitch envelope amount. MODE: FM or MIX of the two oscillators. M1, M2: the cymba
 hat's two modulating oscillators. REPT: repeats (snare roll, cymbal). OPEN: the open hat's
 decay. CLICK TYPE, TUNE, LEVEL: the transient sample, its pitch, its level. VELO: whether
 the step level sets the voice's level.
+
+### Copying a pattern
+
+Hold **SELECT**, then the key of the current pattern (the display shows COPY 1 TO ?), and tap
+the key of the slot to copy to. The display asks, for example COPY 1 TO 6?, and waits:
+
+- Press **SELECT** again: the pattern is copied. When **SELECT** is let go, the copy becomes the
+  current pattern. It has the same steps, so it takes over at once, in the middle of the bar.
+- Press one of the six voice buttons: nothing is copied. The button does nothing else.
+
+The copy has all six voices' steps, their levels and their automation, and replaces what was
+in the slot. Keys and turning **SELECT** do nothing while the question is open; the sequencer
+plays on. If the automation does not fit in what is left of the 1024 values, the display
+shows AUTOMATION FULL and nothing is copied.
 
 ### Step automation
 
@@ -273,7 +288,8 @@ levels. On the synth they also lose highs on the way out: holding each sample fo
 costs 3 dB at 10 kHz and 6 dB at 14 kHz, and the analog filter (cutoff knob) comes after
 that. With the cutoff knob below fully open, the hats lose most of their level.
 
-The firmware is 95 KiB of the 96 KiB flash with the presets: about 1 KB is free.
+The firmware is 94 KiB of the 96 KiB flash with the presets: about 2 KB is free. `main.c` is
+compiled for size, which saves 2 KB; the voices in `lxr.c` are compiled for speed.
 
 ### jt_osc for saw, square and triangle: tried and rejected
 
@@ -350,7 +366,7 @@ model soft-clips again. With every setting at its maximum the output clips.
 ## CPU load
 
 The six voices are computed in every block, sounding or not. The simulator's estimate of
-the worst audio block: 57 % of the 2 ms with the factory patterns, 63 % when all six voices
+the worst audio block: 57 % of the 2 ms with the factory patterns, 65 % when all six voices
 change nearly every setting on the same step (the other examples are at 23 to 30 %). The `jt_osc` version needed up to 72 %.
 
 ## Files

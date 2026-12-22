@@ -23,6 +23,10 @@
  *   hold SELECT + voice      mute / unmute the button's voice (both pages)
  *   hold SELECT + turn       swing (both)
  *   hold SELECT + key        go to that pattern at the end of the bar (both)
+ *   hold SELECT + the current pattern's key, tap another key
+ *                            copy the pattern there (both). The display asks first: press
+ *                            SELECT to copy (letting go changes to the copy), or one of
+ *                            the six buttons to leave it
  *   hold voice + key         load sound preset 1..16 into the button's voice; stopped, it
  *                            plays once. Held, the display shows the presets on the keys
  *                            (both)
@@ -38,9 +42,23 @@
  *
  * The voices are in lxr.c (GPL-3.0-only, ported from the LXR-02 firmware), so this
  * example as a whole is GPL-3.0-only: see NOTICE.md. */
+#include <stddef.h>
 #include "jt4000.h"
 #include "jt_dsp.h"
 #include "lxr.h"
+
+/* Flash is nearly full. This file is menus and drawing, so it is compiled for size; the
+ * voices (lxr.c) keep the Makefile's speed setting. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("Os")
+/* gcc then calls memset to clear arrays, and there is no C library. volatile keeps it from
+ * turning this loop into a call to itself. */
+void *memset(void *to, int c, size_t n);
+void *memset(void *to, int c, size_t n) {
+    for (volatile uint8_t *p = to; n; n--) *p++ = (uint8_t)c;
+    return to;
+}
+#endif
 
 #define TRACKS LXR_VOICES
 #define STEPS 16
@@ -90,6 +108,30 @@ static void auto_clear(uint16_t *list) {
         autos[i].next = auto_free;
         auto_free = (uint16_t)i;
     }
+}
+
+static int auto_count(int i) {
+    int n = 0;
+    for (; i; i = autos[i].next) n++;
+    return n;
+}
+
+/* The steps, their levels and automation. Runs with interrupts on: render() reads neither
+ * the pattern written (it is not the one playing, nor queued) nor the free list. False, and
+ * nothing changed, if the pool has no room for the automation. */
+static bool copy_pattern(int from, int to) {
+    int room = auto_count(auto_free);
+    for (int t = 0; t < TRACKS; t++)
+        for (int s = 0; s < STEPS; s++) room += auto_count(auto_of[to][t][s]) - auto_count(auto_of[from][t][s]);
+    if (room < 0) return false;
+    for (int t = 0; t < TRACKS; t++)
+        for (int s = 0; s < STEPS; s++) {
+            uint16_t *list = &auto_of[to][t][s];
+            pat[to][t][s] = pat[from][t][s];
+            auto_clear(list);
+            for (int k = auto_of[from][t][s]; k; k = autos[k].next) auto_set(list, autos[k].p, autos[k].val);
+        }
+    return true;
 }
 
 /* The voice's settings as this list changes them; returns which of a and b it changes */
@@ -364,6 +406,20 @@ static void draw_clear(int track, int left_ms, bool done) {
     block(2, 26, (JT_OLED_W - 4) * left_ms / CLEAR_MS, 4);
 }
 
+/* Copying a pattern: "COPY 1 TO ?" while its key is held, then the question and its result */
+enum { COPY_ASK, COPY_DONE, COPY_NO_ROOM };
+static void draw_copy(int from, int to, int state) {
+    char line[17], *p = number(copy(line, "COPY "), from + 1);
+    p = copy(p, " TO ");
+    if (to >= 0) p = number(p, to + 1);
+    *p++ = '?';
+    *p = 0;
+    jt_oled_text(0, 0, line);
+    if (to < 0) return;
+    jt_oled_text(0, 14, state == COPY_ASK ? "SELECT: YES" : state == COPY_DONE ? "COPIED" : "AUTOMATION FULL");
+    if (state == COPY_ASK) jt_oled_text(0, 24, "BUTTONS: NO");
+}
+
 /* bit n = voice button n, bit 6 = SELECT pressed; debounced as in examples/speak */
 static uint8_t buttons(void) {
     static uint8_t state, count[7];
@@ -408,6 +464,8 @@ int main(void) {
     uint32_t led_until[TRACKS] = {0}, info_until = 0, select_since = 0;
     int select_mode = SEL_UP, on_voice = -1;
     bool shift_acted = false;
+    int copy_to = -1;                       /* the copy question is open for this pattern */
+    int copy_state = COPY_ASK;
     int cleared = -1;
     uint32_t cleared_until = 0;
     int held_voice = -1, preset_shown = -1;     /* for the preset display */
@@ -450,6 +508,27 @@ int main(void) {
         if (t - down_since >= HOLD_MS) long_held |= stable;
         /* the steps a held key edits: once one is held for long, a brushed neighbour is not */
         uint16_t on_steps = long_held & stable ? long_held & stable : stable;
+
+        /* the copy question takes all buttons and keys until it is answered. SELECT is still
+         * held from the gesture when it opens, so only a new press is a yes. */
+        bool asking = copy_to >= 0;
+        if (asking) {
+            info_until = 0;                     /* a no goes straight back to the page */
+            if (pressed & 64) {
+                copy_state = copy_pattern(pattern, copy_to) ? COPY_DONE : COPY_NO_ROOM;
+            } else if ((released & 64) && copy_state != COPY_ASK) {
+                /* the same steps, so there is no need to wait for the end of the bar */
+                if (copy_state == COPY_DONE) { pattern = copy_to; info_until = t + 900; }
+                copy_to = -1;
+            } else if ((pressed & 63) && copy_state == COPY_ASK) {
+                copy_to = -1;
+            }
+            select_mode = now & 64 ? SEL_USED : SEL_UP;
+            voice_used |= now & 63;
+            edited |= stable;
+            on_steps = down = up = 0;
+            pressed = released = 0;
+        }
 
         /* SELECT pressed: after a voice button, it acts on that voice; first, it is a shift */
         if (pressed & 64) {
@@ -529,7 +608,9 @@ int main(void) {
         int steps = (jt_encoder() - enc_last) / 8;
         if (steps) {
             enc_last += steps * 8;
-            if (stable && !shift && voice < 0) {             /* held steps: their level, 0: off */
+            if (asking) {
+                /* turning it does nothing */
+            } else if (stable && !shift && voice < 0) {             /* held steps: their level, 0: off */
                 for (int s = 0; s < STEPS; s++) {
                     if (!(on_steps & JT_KEYBOARD_BIT(s))) continue;
                     int lv = pat[pattern][track][s];
@@ -561,7 +642,16 @@ int main(void) {
          * otherwise the steps */
         if (shift) {
             int k = jt_keyboard_lowest(down);
-            if (k >= 0) { queued = k; shift_acted = true; info_until = t + 900; }
+            if (k >= 0) {
+                shift_acted = true;
+                info_until = t + 900;
+                queued = k;
+                if (stable & ~down & JT_KEYBOARD_BIT(pattern)) {    /* its key was down first */
+                    queued = -1;
+                    copy_to = k;
+                    copy_state = COPY_ASK;
+                }
+            }
             edited |= stable;                               /* letting go must not remove a step */
         } else if (voice >= 0 && !escape) {
             int k = jt_keyboard_lowest(down);
@@ -646,7 +736,9 @@ int main(void) {
         if (want != leds) { leds = want; jt_leds(leds); }
 
         jt_oled_clear();
-        if (select_mode == SEL_ON_VOICE)
+        if (copy_to >= 0) draw_copy(pattern, copy_to, copy_state);
+        else if (shift && (long_held & JT_KEYBOARD_BIT(pattern))) draw_copy(pattern, -1, COPY_ASK);
+        else if (select_mode == SEL_ON_VOICE)
             draw_clear(on_voice, CLEAR_MS - (int)(t - select_since), false);
         else if (t < cleared_until) draw_clear(cleared, 0, true);
         else if (t < preset_until) draw_preset(preset_shown);
